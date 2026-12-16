@@ -7,6 +7,7 @@ import type {
   CreatedToken,
   ExportFile,
   Folder,
+  AssistantSettingsView,
   LLMConfigView,
   LLMConversation,
   LLMMessage,
@@ -223,6 +224,9 @@ export const api = {
   mcpInventory: () => request<MCPInventory>('GET', '/api/mcp/inventory'),
 
   llmConfig: () => request<LLMConfigView>('GET', '/api/llm/config'),
+  assistantSettings: () => request<AssistantSettingsView>('GET', '/api/llm/assistant-settings'),
+  saveAssistantSettings: (input: { system_prompt?: string; bound_prompt_template?: string }) =>
+    request<AssistantSettingsView>('PUT', '/api/llm/assistant-settings', input),
   saveLLMConfig: (input: { base_url?: string; model?: string; api_key?: string; temperature?: number }) =>
     request<LLMConfigView>('PUT', '/api/llm/config', input),
   testLLM: (input: { base_url?: string; model?: string; api_key?: string; temperature?: number }) =>

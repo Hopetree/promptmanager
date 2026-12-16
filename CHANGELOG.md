@@ -19,6 +19,7 @@
 - **独立管理后台 `/admin`**：左侧菜单承载管理概览、AI 助手、模型配置、MCP 接入、API 令牌、使用统计、数据与同步、系统信息。
 - **完整 MCP**：统一工具注册表提供 21 个工具（8 只读 + 13 写入），支持无状态 Streamable HTTP `POST /mcp` 与 `promptmanager mcp` stdio；按令牌 `read`/`write` scope 鉴权；管理后台提供实时工具清单与接入配置。
 - **大模型能力**：单一 OpenAI 兼容模型配置（Base URL / API Key 加密存储 / 模型 / Temperature / 连通性测试）；AI 助手流式对话、历史会话、工具调用可视化；删除/回滚等破坏性操作需用户确认后执行。
+- **AI 助手系统提示词可配置**：新增迁移 `010_ai_assistant_settings.sql` / `ai_assistant_settings` 表与 `GET/PUT /api/llm/assistant-settings`；管理后台「模型配置」可编辑全局系统提示词和定向对话附加规则（支持 `{{prompt_id}}` / `{{prompt_title}}`），保存后立即生效并支持恢复默认，不再把运行文案写死在代码里。
 - **Markdown 渲染评估与微调**：确认 `goldmark + bluemonday` 纯 Go 管线（无 Node/jsdom/浏览器 DOM）资源占用很小；补充 200,000 字符上限与可复用缓冲池，降低重复预览的分配与超大输入风险。
 - **检索工具瘦身**：`prompt_search` 只返回 id/标题/标签/时间/取用等摘要，不再回传完整正文，避免 MCP/LLM 上下文被大量正文撑爆（与工具说明一致）。
 - **彻底弃用「AI 优化说明」/ `system_prompt`**：确认其与用户在定向对话里当次提出的优化要求重复且可能冲突；现已从 UI、API 响应/入参、MCP 工具、渲染结果与导出中移除（仅保留旧数据库列兼容且不读取，更新时自动清空），AI 不再写入或遵循任何静态优化说明。

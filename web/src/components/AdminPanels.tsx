@@ -34,6 +34,7 @@ import { api, ApiError, describeError } from '../api';
 import { writeClipboard } from '../clipboard';
 import { formatDateTime, maskToken, truncateTokenName } from '../pure';
 import type {
+  AssistantSettingsView,
   LLMConfigView,
   MCPInventory,
   MCPToolInfo,
@@ -423,6 +424,11 @@ interface ModelForm {
   temperature: number;
 }
 
+interface AssistantPromptForm {
+  system_prompt: string;
+  bound_prompt_template: string;
+}
+
 const PRESETS = [
   { label: 'OpenAI', base: 'https://api.openai.com/v1' },
   { label: 'DeepSeek', base: 'https://api.deepseek.com/v1' },
@@ -438,6 +444,20 @@ export function ModelPanel({ onUnauthorized, onOpenAI }: ModelPanelProps) {
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string; latency_ms?: number } | null>(null);
+  const [assistantForm] = Form.useForm<AssistantPromptForm>();
+  const [assistantSettings, setAssistantSettings] = useState<AssistantSettingsView | null>(null);
+  const [savingAssistant, setSavingAssistant] = useState(false);
+
+  const applyAssistant = useCallback(
+    (view: AssistantSettingsView): void => {
+      setAssistantSettings(view);
+      assistantForm.setFieldsValue({
+        system_prompt: view.system_prompt,
+        bound_prompt_template: view.bound_prompt_template,
+      });
+    },
+    [assistantForm],
+  );
 
   const applyConfig = useCallback(
     (view: LLMConfigView): void => {
@@ -455,13 +475,46 @@ export function ModelPanel({ onUnauthorized, onOpenAI }: ModelPanelProps) {
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
     try {
-      applyConfig(await api.llmConfig());
+      const [configView, assistantView] = await Promise.all([api.llmConfig(), api.assistantSettings()]);
+      applyConfig(configView);
+      applyAssistant(assistantView);
     } catch (caught) {
       handleAuth(caught, onUnauthorized, (text) => void message.error(text));
     } finally {
       setLoading(false);
     }
-  }, [applyConfig, message, onUnauthorized]);
+  }, [applyAssistant, applyConfig, message, onUnauthorized]);
+
+  const saveAssistant = async (): Promise<void> => {
+    setSavingAssistant(true);
+    try {
+      const values = await assistantForm.validateFields();
+      const view = await api.saveAssistantSettings({
+        system_prompt: values.system_prompt,
+        bound_prompt_template: values.bound_prompt_template,
+      });
+      applyAssistant(view);
+      message.success('AI 助手系统提示词已保存（立即生效）');
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      if (caught instanceof Error && 'errorFields' in caught) return;
+      void message.error(describeError(caught));
+    } finally {
+      setSavingAssistant(false);
+    }
+  };
+
+  const resetAssistantDefaults = (): void => {
+    if (assistantSettings === null) return;
+    assistantForm.setFieldsValue({
+      system_prompt: assistantSettings.default_system_prompt,
+      bound_prompt_template: assistantSettings.default_bound_prompt_template,
+    });
+    message.info('已填入默认内容，点击「保存系统提示词」后生效');
+  };
 
   useEffect(() => {
     void load();
@@ -617,6 +670,42 @@ export function ModelPanel({ onUnauthorized, onOpenAI }: ModelPanelProps) {
             }
           />
         )}
+      </Card>
+
+      <Card
+        size="small"
+        title="AI 助手系统提示词（数据库配置 · 保存后立即生效）"
+        extra={
+          <Space wrap>
+            <Button size="small" onClick={resetAssistantDefaults} disabled={assistantSettings === null}>
+              恢复默认
+            </Button>
+            <Button size="small" type="primary" loading={savingAssistant} onClick={() => void saveAssistant()}>
+              保存系统提示词
+            </Button>
+          </Space>
+        }
+      >
+        <Form<AssistantPromptForm> form={assistantForm} layout="vertical">
+          <Form.Item
+            label="全局系统提示词"
+            name="system_prompt"
+            rules={[{ required: true, whitespace: true, message: '全局系统提示词不能为空' }]}
+            extra="所有 AI 对话都会附加这段说明，用于设定助手角色、字段语义（user_prompt 必须完整自包含）和工具使用规则。"
+          >
+            <Input.TextArea rows={8} placeholder="输入 AI 管理助手的全局系统提示词" />
+          </Form.Item>
+          <Form.Item
+            label="提示词定向对话附加规则"
+            name="bound_prompt_template"
+            extra="仅在绑定某条提示词的对话中追加；支持 {{prompt_id}} 与 {{prompt_title}} 占位符。"
+          >
+            <Input.TextArea rows={5} placeholder="输入针对单条提示词修改时的附加规则" />
+          </Form.Item>
+        </Form>
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          提示词保存在服务端数据库中，不再写死在程序代码里；修改保存后对后续对话立即生效，已有历史消息不会改写。
+        </Typography.Text>
       </Card>
     </Flex>
   );

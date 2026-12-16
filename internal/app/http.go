@@ -99,6 +99,22 @@ func (a *App) setupHTTP() error {
 
 	mux.HandleFunc("GET /api/llm/config", a.wrap(a.handleGetLLMConfig))
 	mux.HandleFunc("PUT /api/llm/config", a.wrap(a.handlePutLLMConfig))
+	mux.HandleFunc("GET /api/llm/assistant-settings", a.wrap(func(w http.ResponseWriter, r *http.Request) error {
+		writeJSON(w, a.assistantSettingsView())
+		return nil
+	}))
+	mux.HandleFunc("PUT /api/llm/assistant-settings", a.wrap(func(w http.ResponseWriter, r *http.Request) error {
+		body, err := decodeMapAny(r, 1024*1024)
+		if err != nil {
+			return err
+		}
+		view, err := a.saveAssistantSettings(body)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, view)
+		return nil
+	}))
 	mux.HandleFunc("POST /api/llm/test", a.wrap(a.handleTestLLM))
 	mux.HandleFunc("GET /api/llm/conversations", a.wrap(a.handleListConversations))
 	mux.HandleFunc("POST /api/llm/conversations", a.wrap(a.handleCreateConversation))

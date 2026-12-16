@@ -234,3 +234,11 @@ export interface LLMMessage {
   name?: string;
   created_at?: string;
 }
+
+export interface AssistantSettingsView {
+  system_prompt: string;
+  bound_prompt_template: string;
+  default_system_prompt: string;
+  default_bound_prompt_template: string;
+  updated_at: string;
+}

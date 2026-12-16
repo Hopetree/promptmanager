@@ -564,3 +564,65 @@ func TestSystemPromptDeprecatedAndNotExposed(t *testing.T) {
 		t.Fatalf("render must not return system_prompt: %s", raw)
 	}
 }
+
+func TestAssistantSettingsManagedInDatabase(t *testing.T) {
+	a := newTestApp(t)
+	cookie := a.testSession(t)
+	srv := httptest.NewServer(a)
+	defer srv.Close()
+	// Defaults are seeded and exposed for reset.
+	code, view, raw := apiJSON(t, srv.Config.Handler, "GET", "/api/llm/assistant-settings", cookie, "", nil)
+	if code != 200 || view["system_prompt"] == "" || view["bound_prompt_template"] == "" || view["default_system_prompt"] == "" {
+		t.Fatalf("defaults missing: %d %s", code, raw)
+	}
+	// Custom values persist and can be read back.
+	code, saved, raw := apiJSON(t, srv.Config.Handler, "PUT", "/api/llm/assistant-settings", cookie, "", map[string]any{
+		"system_prompt":         "CUSTOM GLOBAL RULE: keep user_prompt self-contained",
+		"bound_prompt_template": "BOUND id={{prompt_id}} title={{prompt_title}} latest-user-wins",
+	})
+	if code != 200 || saved["system_prompt"] != "CUSTOM GLOBAL RULE: keep user_prompt self-contained" {
+		t.Fatalf("save assistant settings: %d %s", code, raw)
+	}
+	// Empty global prompt is rejected.
+	code, _, _ = apiJSON(t, srv.Config.Handler, "PUT", "/api/llm/assistant-settings", cookie, "", map[string]any{"system_prompt": "   "})
+	if code != 400 {
+		t.Fatalf("empty system prompt should be rejected, got %d", code)
+	}
+	// Runtime LLM payload uses the DB values and substitutes placeholders.
+	_, p, _ := apiJSON(t, srv.Config.Handler, "POST", "/api/prompts", cookie, "", map[string]any{"title": "定向测试", "user_prompt": "hi"})
+	id := int64(p["id"].(float64))
+	gotSystem := make(chan string, 1)
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		msgs := body["messages"].([]any)
+		if sys, ok := msgs[0].(map[string]any); ok {
+			select {
+			case gotSystem <- fmt.Sprint(sys["content"]):
+			default:
+			}
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, sseChunk(map[string]any{"content": "ok"}, "stop")+"data: [DONE]\n\n")
+	}))
+	defer fake.Close()
+	_, _, _ = apiJSON(t, srv.Config.Handler, "PUT", "/api/llm/config", cookie, "", map[string]any{"base_url": fake.URL + "/v1", "api_key": "sk-test", "model": "fake"})
+	body, _ := json.Marshal(map[string]any{"message": "改一下", "prompt_id": id})
+	req := httptest.NewRequest("POST", "/api/llm/chat", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Cookie", "pm_sid="+cookie)
+	rec := httptest.NewRecorder()
+	srv.Config.Handler.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("chat failed: %d %s", rec.Code, rec.Body.String())
+	}
+	select {
+	case sys := <-gotSystem:
+		wantBound := fmt.Sprintf("BOUND id=%d title=定向测试 latest-user-wins", id)
+		if !strings.Contains(sys, "CUSTOM GLOBAL RULE: keep user_prompt self-contained") || !strings.Contains(sys, wantBound) {
+			t.Fatalf("custom system prompt/template not applied:\n%s", sys)
+		}
+	default:
+		t.Fatal("fake model was not called")
+	}
+}
