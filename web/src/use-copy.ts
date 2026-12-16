@@ -64,7 +64,7 @@ export function usePromptCopy(onUnauthorized: () => void): PromptCopier {
 
   const copyPrompt = useCallback(
     async (prompt: Prompt): Promise<void> => {
-      if (hasVariables(prompt.user_prompt, prompt.system_prompt)) {
+      if (hasVariables(prompt.user_prompt)) {
         setVarsPrompt(prompt);
         return;
       }

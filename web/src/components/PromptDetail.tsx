@@ -210,7 +210,7 @@ export function PromptDetailPanel({
             onChange={(value) => setField(value as DetailField)}
             options={[
               { value: 'user_prompt', label: '用户提示词' },
-              { value: 'system_prompt', label: '系统提示词' },
+              { value: 'system_prompt', label: 'AI 优化说明' },
             ]}
           />
           <Segmented

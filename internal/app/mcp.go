@@ -264,7 +264,19 @@ func (a *App) tools() []Tool {
 				if offset < 0 {
 					offset = 0
 				}
-				return a.listPrompts(ListParams{Q: q, FolderID: folderPtr, Tag: tagPtr, Favorite: favPtr, Sort: sortBy, Limit: limit, Offset: offset})
+				result, err := a.listPrompts(ListParams{Q: q, FolderID: folderPtr, Tag: tagPtr, Favorite: favPtr, Sort: sortBy, Limit: limit, Offset: offset})
+				if err != nil {
+					return nil, err
+				}
+				items := make([]map[string]any, 0, len(result.Items))
+				for _, p := range result.Items {
+					items = append(items, map[string]any{
+						"id": p.ID, "title": p.Title, "folder_id": p.FolderID, "tags": p.Tags,
+						"favorite": p.Favorite, "updated_at": p.UpdatedAt, "version_no": p.VersionNo,
+						"use_count": p.UseCount, "last_used_at": p.LastUsedAt,
+					})
+				}
+				return map[string]any{"total": result.Total, "limit": result.Limit, "offset": result.Offset, "items": items}, nil
 			},
 		},
 		{
@@ -284,12 +296,12 @@ func (a *App) tools() []Tool {
 					return nil, notFound()
 				}
 				_ = a.recordUsageKind(id, p, "view")
-				return map[string]any{"prompt": prompt, "variables": extractVariables(prompt.UserPrompt, prompt.SystemPrompt)}, nil
+				return map[string]any{"prompt": prompt, "variables": extractVariables(prompt.UserPrompt)}, nil
 			},
 		},
 		{
 			Name: "prompt_render", Title: "渲染提示词", Group: "提示词", Scope: "read",
-			Description: "用给定变量值渲染 {{变量}} 得到成品文本；未提供的变量原样保留并列入 missing。本次取用会记入使用记录。",
+			Description: "用给定变量值渲染 user_prompt（唯一复制执行内容）中的 {{变量}} 得到成品文本；未提供的变量原样保留并列入 missing。system_prompt 不参与执行渲染。本次取用会记入使用记录。",
 			InputSchema: schemaObj(map[string]any{
 				"id":     propInt("prompt id"),
 				"values": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "变量名到字符串值的映射"},
@@ -310,20 +322,9 @@ func (a *App) tools() []Tool {
 				if raw, ok := args["values"].(map[string]any); ok {
 					values = raw
 				}
-				user, missingUser := renderVariables(prompt.UserPrompt, values)
-				system, missingSystem := renderVariables(prompt.SystemPrompt, values)
-				missing := append([]string{}, missingUser...)
-				seen := map[string]bool{}
-				for _, m := range missingUser {
-					seen[m] = true
-				}
-				for _, m := range missingSystem {
-					if !seen[m] {
-						missing = append(missing, m)
-					}
-				}
+				user, missing := renderVariables(prompt.UserPrompt, values)
 				_ = a.recordUsage(id, p)
-				return map[string]any{"user_prompt": user, "system_prompt": system, "missing": missing}, nil
+				return map[string]any{"user_prompt": user, "system_prompt": prompt.SystemPrompt, "missing": missing}, nil
 			},
 		},
 		{
@@ -370,13 +371,15 @@ func (a *App) tools() []Tool {
 		},
 		{
 			Name: "prompt_create", Title: "新建提示词", Group: "提示词", Scope: "write",
-			Description: "新建提示词（标题、用户提示词、系统提示词、备注、文件夹、标签、收藏），自动生成首版。",
+			Description: "新建提示词，自动生成首版。user_prompt 是唯一会被复制给 agent 执行的完整提示词，必须自包含；system_prompt 仅为可选的平台 AI 优化说明，默认留空。",
 			InputSchema: schemaObj(map[string]any{
-				"title": propString("标题"), "user_prompt": propString("用户提示词"),
-				"system_prompt": propString("系统提示词"), "notes": propString("备注"),
-				"folder_id": propNullable([]string{"integer", "null"}, "文件夹 id 或 null"),
-				"tags":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-				"favorite":  propBool("是否收藏"),
+				"title":         propString("标题"),
+				"user_prompt":   propString("核心内容：完整、自包含、会被复制给 agent 执行的提示词（含角色/任务/约束/输出格式/变量占位，不依赖 system_prompt）"),
+				"system_prompt": propString("可选：仅平台 AI 助手优化本提示词时参考的补充说明，不随提示词复制，默认留空"),
+				"notes":         propString("备注/使用说明"),
+				"folder_id":     propNullable([]string{"integer", "null"}, "文件夹 id 或 null"),
+				"tags":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"favorite":      propBool("是否收藏"),
 			}),
 			Handler: func(p Principal, args map[string]any) (any, error) {
 				in, err := promptInputFromArgs(args, true)
@@ -388,13 +391,15 @@ func (a *App) tools() []Tool {
 		},
 		{
 			Name: "prompt_update", Title: "更新提示词", Group: "提示词", Scope: "write",
-			Description: "按字段更新提示词（只提交需要改的字段），每次更新自动生成新版本。",
+			Description: "按字段更新提示词（只提交需要改的字段），每次更新自动生成新版本。user_prompt 是唯一复制给 agent 执行的完整提示词；system_prompt 仅是可选的平台 AI 优化说明。",
 			InputSchema: schemaObj(map[string]any{
-				"id": propInt("prompt id"), "title": propString("标题"), "user_prompt": propString("用户提示词"),
-				"system_prompt": propString("系统提示词"), "notes": propString("备注"),
-				"folder_id": propNullable([]string{"integer", "null"}, "文件夹 id 或 null"),
-				"tags":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-				"favorite":  propBool("是否收藏"),
+				"id": propInt("prompt id"), "title": propString("标题"),
+				"user_prompt":   propString("核心内容：完整、自包含、会被复制给 agent 执行的提示词（不依赖 system_prompt）"),
+				"system_prompt": propString("可选：仅平台 AI 助手优化本提示词时参考的补充说明，不随提示词复制"),
+				"notes":         propString("备注/使用说明"),
+				"folder_id":     propNullable([]string{"integer", "null"}, "文件夹 id 或 null"),
+				"tags":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"favorite":      propBool("是否收藏"),
 			}, "id"),
 			Handler: func(p Principal, args map[string]any) (any, error) {
 				id, _, err := argInt(args, "id")

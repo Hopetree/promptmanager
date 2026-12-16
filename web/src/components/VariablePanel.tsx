@@ -168,23 +168,6 @@ export default function VariablePanel({ promptId, onUnauthorized }: VariablePane
             />
           </Card>
 
-          <Card
-            size="small"
-            title="渲染结果 · 系统提示词"
-            extra={
-              <Button size="small" icon={<CopyOutlined />} onClick={() => void copy(result.system_prompt, '系统提示词')}>
-                复制
-              </Button>
-            }
-          >
-            <Input.TextArea
-              value={result.system_prompt}
-              readOnly
-              autoSize={{ minRows: 2, maxRows: 14 }}
-              placeholder="（空）"
-              style={{ fontFamily: 'monospace' }}
-            />
-          </Card>
         </>
       )}
     </Space>

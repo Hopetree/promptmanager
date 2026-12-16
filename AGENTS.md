@@ -8,6 +8,7 @@
 - **单一能力层**：`internal/app/mcp.go` 的 `tools()` 注册表同时服务 MCP（HTTP + stdio）和 LLM 对话；新增能力只改注册表，MCP 清单页面会自动显示。
 - **管理后台**：`web/src/components/AdminView.tsx`（`/admin` 独立页面 + 左侧菜单），面板在 `AdminPanels.tsx` / `ChatPanel.tsx`。
 - **提示词定向对话**：`ChatPanel` 支持 `promptId/promptTitle`；`POST /api/llm/chat` 新会话可带 `prompt_id`，后端把提示词 id 注入 system prompt；`GET /api/llm/conversations?prompt_id=N` 按提示词筛选；`GET .../messages` 返回 `pending_actions` 以恢复待确认卡片。
+- **字段语义**：`user_prompt` 是唯一会被复制给 Agent 执行的完整自包含提示词，也是变量提取与渲染的唯一来源；`system_prompt` 改作可选的「AI 优化说明」，仅供平台 AI 助手优化该提示词时参考，不参与复制/变量/渲染。AI 创建或修改提示词时不得把执行要求放到 `system_prompt` 或让 `user_prompt` 引用它。
 - **认证与加密**：`pm_sid` 会话 cookie、Bearer API Token（read/write scope）、Argon2id、AES-256-GCM 均与旧 1.x 数据格式兼容。
 
 ## 常用命令

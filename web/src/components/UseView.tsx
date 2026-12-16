@@ -214,7 +214,7 @@ export default function UseView({
   );
 
   const varCount = (prompt: Prompt): number =>
-    extractVariablesLocal(prompt.user_prompt, prompt.system_prompt).length;
+    extractVariablesLocal(prompt.user_prompt).length;
 
   const copyLabel = (prompt: Prompt): string => (varCount(prompt) > 0 ? '填值后复制' : '复制');
 

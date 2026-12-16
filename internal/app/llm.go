@@ -555,7 +555,7 @@ func (a *App) chatMessagesPayload(convID string) ([]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	system := "你是 PromptManager 的 AI 管理助手。你可以通过工具读取与管理提示词、文件夹、标签、版本和统计。先读取当前状态拿到准确 id，再执行修改；回答简洁、使用中文。破坏性操作会由系统弹出确认，尚未得到工具结果前不要声称操作已完成。"
+	system := "你是 PromptManager 的 AI 管理助手。你可以通过工具读取与管理提示词、文件夹、标签、版本和统计。先读取当前状态拿到准确 id，再执行修改；回答简洁、使用中文。字段语义非常重要：用户提示词 user_prompt 是唯一会被复制给 agent 执行的提示词，必须完整、自包含，包含角色、任务、约束、输出格式与 {{变量}} 占位（变量名与正文一致），绝不能写「按系统提示」「按 system_prompt」之类依赖其它字段的话；创建提示词时必须把所有实际执行要求都写进 user_prompt。system_prompt 仅是可选的「AI 优化说明」，只给平台 AI 助手优化本提示词时参考，不会随提示词复制给 agent；除非用户明确要求填写优化说明，否则默认留空，绝不能把角色、规则或输出格式等执行内容放进 system_prompt。notes 写用途、使用方法与示例。用户指定文件夹或标签时复用已有项或先创建再关联；完成后可用 prompt_render 验证 user_prompt 的变量；不要重复调用完全相同的查询工具。破坏性操作会由系统弹出确认，尚未得到工具结果前不要声称操作已完成。"
 	var pid sql.NullInt64
 	var ptitle sql.NullString
 	if err := a.db.QueryRow(`SELECT c.prompt_id, p.title FROM llm_conversations c LEFT JOIN prompts p ON p.id = c.prompt_id WHERE c.id = ?`, convID).Scan(&pid, &ptitle); err == nil && pid.Valid {
@@ -563,7 +563,7 @@ func (a *App) chatMessagesPayload(convID string) ([]map[string]any, error) {
 		if strings.TrimSpace(title) == "" {
 			title = fmt.Sprintf("提示词 #%d", pid.Int64)
 		}
-		system += fmt.Sprintf(" 当前对话明确绑定到提示词 id=%d「%s」。用户的要求默认针对这条提示词：执行修改前先调用 prompt_get 读取它的最新内容，修改时调用 prompt_update 并传 id=%d，只修改需要改动的字段并保留其它内容；除非用户明确要求新建，否则不要另建一条。", pid.Int64, title, pid.Int64)
+		system += fmt.Sprintf(" 当前对话明确绑定到提示词 id=%d「%s」。用户的要求默认针对这条提示词：执行修改前先调用 prompt_get 读取它的最新内容，修改时调用 prompt_update 并传 id=%d，只修改需要改动的字段并保留其它内容；除非用户明确要求新建，否则不要另建一条。修改时务必保证 user_prompt 自包含完整（角色/任务/约束/输出格式/变量都在 user_prompt 内，不引用 system_prompt）；如果发现旧内容把执行规则放在 system_prompt 或 user_prompt 里写了「按系统提示」，请把这些执行要求合并进 user_prompt，并把 system_prompt 留空或只保留真正给平台 AI 优化器的补充说明。", pid.Int64, title, pid.Int64)
 	}
 	out := []map[string]any{}
 	out = append(out, map[string]any{"role": "system", "content": system})

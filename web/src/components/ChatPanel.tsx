@@ -466,7 +466,7 @@ export default function ChatPanel({
   const suggestions =
     promptId === undefined
       ? ['帮我创建一个代码审查提示词，包含 language 和 code 两个变量', '列出我最近更新过的提示词']
-      : ['优化这条提示词的表达，使它更清晰', '补充系统提示词，让输出更稳定', '精简用户提示词但保留关键要求', '给这条提示词添加合适的标签'];
+      : ['优化这条提示词的表达，使它更清晰', '把角色、规则和输出格式补全到用户提示词', '精简用户提示词但保留关键要求', '给这条提示词添加合适的标签'];
 
   return (
     <Flex vertical gap={12} style={{ width: '100%', minWidth: 0, maxWidth: '100%' }}>

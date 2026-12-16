@@ -229,7 +229,7 @@ export default function PromptEditor({
           style={{ marginBottom: 12 }}
           label={
             <AntdSpace size={6}>
-              <span>用户提示词（user_prompt）</span>
+              <span>用户提示词（核心，复制给 Agent 执行）</span>
               <Button
                 type="text"
                 size="small"
@@ -242,7 +242,7 @@ export default function PromptEditor({
         >
           <Input.TextArea
             rows={9}
-            placeholder="在这里写用户侧提示词；变量用 {{变量名}}"
+            placeholder="完整、自包含的提示词：角色、任务、约束、输出格式都写在这里；变量用 {{变量名}}"
             data-testid="editor-user-prompt"
             /* FR-62 ①：全屏下编辑区高度 ≥ 视口 70%（长文本不再挤在小框里） */
             style={fullscreen ? { height: '72vh', minHeight: '72vh' } : undefined}
@@ -251,20 +251,10 @@ export default function PromptEditor({
         <Form.Item
           name="system_prompt"
           style={{ marginBottom: 12 }}
-          label={
-            <AntdSpace size={6}>
-              <span>系统提示词（system_prompt）</span>
-              <Button
-                type="text"
-                size="small"
-                icon={<CopyOutlined />}
-                data-testid="editor-copy-system"
-                onClick={() => onCopyText(String(form.getFieldValue('system_prompt') ?? ''), '系统提示词')}
-              />
-            </AntdSpace>
-          }
+          label={<span>AI 优化说明（system_prompt，可选）</span>}
+          extra="仅平台 AI 助手优化本提示词时参考，不会复制给 Agent；请把所有执行要求写在用户提示词中"
         >
-          <Input.TextArea rows={3} placeholder="系统角色 / 约束" />
+          <Input.TextArea rows={2} placeholder="可选：只给平台 AI 助手的补充优化要求，例如保持某类输出风格" />
         </Form.Item>
         <Form.Item name="notes" label="备注（notes）" style={{ marginBottom: 12 }}>
           <Input.TextArea rows={2} placeholder="使用说明、来源、注意事项" />
@@ -412,7 +402,9 @@ export default function PromptEditor({
                      （备注输入框仍是普通多行文本；它的纯文本展示由详情面的 pm-detail-notes 承担）。 */
                   fields={[
                     { key: 'user_prompt', label: '用户提示词', text: userPrompt },
-                    { key: 'system_prompt', label: '系统提示词', text: systemPrompt },
+                    ...(systemPrompt.trim() === ''
+                      ? []
+                      : [{ key: 'system_prompt', label: 'AI 优化说明（不参与执行）', text: systemPrompt }]),
                   ]}
                 />
               </Suspense>

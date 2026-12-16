@@ -183,6 +183,18 @@ func TestPromptCRUDVersionsImportExportAndMCP(t *testing.T) {
 	if strings.Contains(raw, `"isError":true`) || !strings.Contains(fmt.Sprint(toolCall), "MCP 创建") {
 		t.Fatalf("write token MCP create failed: %s", raw)
 	}
+	// prompt_search returns compact summaries (no body fields) to keep MCP/LLM context small.
+	_, searchRes, raw := apiJSON(t, srv.Config.Handler, "POST", "/mcp", "", writeToken, map[string]any{
+		"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+		"params": map[string]any{"name": "prompt_search", "arguments": map[string]any{"q": ""}},
+	})
+	searchText := fmt.Sprint(searchRes)
+	if strings.Contains(searchText, "user_prompt") || strings.Contains(searchText, "system_prompt") || strings.Contains(searchText, "notes") {
+		t.Fatalf("prompt_search leaked full prompt bodies: %s", raw)
+	}
+	if !strings.Contains(searchText, "测试提示词") {
+		t.Fatalf("prompt_search missing compact summary: %s", raw)
+	}
 }
 
 func fakeLLMServer(t *testing.T, reply func(reqBody map[string]any, callIndex int) string) *httptest.Server {
@@ -507,5 +519,31 @@ func TestMultiplePendingActionsAwaitAllConfirmations(t *testing.T) {
 	}
 	if p, _ := a.getPrompt(id2); p != nil {
 		t.Fatal("second prompt should be deleted after approval")
+	}
+}
+
+func TestUserPromptIsCoreAndSystemPromptIsOptimizerNote(t *testing.T) {
+	a := newTestApp(t)
+	cookie := a.testSession(t)
+	srv := httptest.NewServer(a)
+	defer srv.Close()
+	_, p, raw := apiJSON(t, srv.Config.Handler, "POST", "/api/prompts", cookie, "", map[string]any{
+		"title": "字段语义", "user_prompt": "你好 {{name}}，执行这个任务", "system_prompt": "优化说明：保持 {{tone}} 风格",
+	})
+	if p["id"] == nil {
+		t.Fatalf("create: %s", raw)
+	}
+	id := int64(p["id"].(float64))
+	_, vars, raw := apiJSON(t, srv.Config.Handler, "GET", fmt.Sprintf("/api/prompts/%d/variables", id), cookie, "", nil)
+	list := vars["variables"].([]any)
+	if len(list) != 1 || list[0] != "name" {
+		t.Fatalf("variables must come only from user_prompt: %s", raw)
+	}
+	_, rendered, raw := apiJSON(t, srv.Config.Handler, "POST", fmt.Sprintf("/api/prompts/%d/render", id), cookie, "", map[string]any{"values": map[string]any{"name": "张三"}})
+	if rendered["user_prompt"] != "你好 张三，执行这个任务" || len(rendered["missing"].([]any)) != 0 {
+		t.Fatalf("user_prompt render wrong: %s", raw)
+	}
+	if rendered["system_prompt"] != "优化说明：保持 {{tone}} 风格" {
+		t.Fatalf("system_prompt must not be rendered as execution content: %s", raw)
 	}
 }
