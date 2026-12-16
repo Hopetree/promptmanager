@@ -639,7 +639,7 @@ func (a *App) handleVariables(w http.ResponseWriter, r *http.Request) error {
 	if p == nil {
 		return notFound()
 	}
-	// user_prompt 是唯一会被复制执行的提示词；system_prompt 是平台 AI 的可选优化说明，不参与变量渲染。
+	// user_prompt 是唯一会被复制执行/渲染的提示词。
 	writeJSON(w, map[string]any{"variables": extractVariables(p.UserPrompt)})
 	return nil
 }
@@ -666,10 +666,10 @@ func (a *App) handleRenderPrompt(w http.ResponseWriter, r *http.Request) error {
 			return invalidBody(map[string]any{"path": "values", "message": "必须是对象"})
 		}
 	}
-	// 只渲染 user_prompt（唯一被复制给 agent 执行的内容）；system_prompt 原样返回，不参与变量替换。
+	// 只渲染 user_prompt（唯一被复制给 agent 执行的内容）。
 	user, missing := renderVariables(p.UserPrompt, values)
 	_ = a.recordUsage(id, *PrincipalFromContext(r))
-	writeJSON(w, map[string]any{"user_prompt": user, "system_prompt": p.SystemPrompt, "missing": missing})
+	writeJSON(w, map[string]any{"user_prompt": user, "missing": missing})
 	return nil
 }
 

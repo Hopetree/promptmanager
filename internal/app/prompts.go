@@ -31,7 +31,7 @@ type Prompt struct {
 	ID           int64    `json:"id"`
 	Title        string   `json:"title"`
 	UserPrompt   string   `json:"user_prompt"`
-	SystemPrompt string   `json:"system_prompt"`
+	SystemPrompt string   `json:"-"` // 已弃用：仅保留列数据兼容，不对外暴露、不参与渲染
 	Notes        string   `json:"notes"`
 	FolderID     *int64   `json:"folder_id"`
 	Tags         []string `json:"tags"`
@@ -57,15 +57,14 @@ type VersionSummary struct {
 }
 
 type PromptInput struct {
-	Title        *string
-	UserPrompt   *string
-	SystemPrompt *string
-	Notes        *string
-	FolderIDSet  bool
-	FolderID     *int64
-	TagsSet      bool
-	Tags         []string
-	Favorite     *bool
+	Title       *string
+	UserPrompt  *string
+	Notes       *string
+	FolderIDSet bool
+	FolderID    *int64
+	TagsSet     bool
+	Tags        []string
+	Favorite    *bool
 }
 
 type ListParams struct {
@@ -108,7 +107,7 @@ func parsePromptInput(raw map[string]json.RawMessage) (PromptInput, error) {
 	var in PromptInput
 	for key, value := range raw {
 		switch key {
-		case "title", "user_prompt", "system_prompt", "notes":
+		case "title", "user_prompt", "notes":
 			var s string
 			if err := json.Unmarshal(value, &s); err != nil {
 				return in, invalidBody(map[string]any{"path": key, "message": "必须是字符串"})
@@ -121,8 +120,6 @@ func parsePromptInput(raw map[string]json.RawMessage) (PromptInput, error) {
 				in.Title = &s
 			case "user_prompt":
 				in.UserPrompt = &s
-			case "system_prompt":
-				in.SystemPrompt = &s
 			case "notes":
 				in.Notes = &s
 			}
@@ -266,8 +263,8 @@ func (a *App) listPrompts(params ListParams) (PromptListResult, error) {
 			args = append(args, ftsMatchExpression(q))
 		} else {
 			like := "%" + escapeLike(q) + "%"
-			where = append(where, `(p.title LIKE ? ESCAPE '\' OR p.user_prompt LIKE ? ESCAPE '\' OR p.system_prompt LIKE ? ESCAPE '\' OR p.notes LIKE ? ESCAPE '\')`)
-			args = append(args, like, like, like, like)
+			where = append(where, `(p.title LIKE ? ESCAPE '\' OR p.user_prompt LIKE ? ESCAPE '\' OR p.notes LIKE ? ESCAPE '\')`)
+			args = append(args, like, like, like)
 		}
 	}
 	if params.FolderID != nil {
@@ -362,10 +359,8 @@ func (a *App) createPrompt(in PromptInput) (Prompt, error) {
 	if in.UserPrompt != nil {
 		userPrompt = *in.UserPrompt
 	}
+	// system_prompt 列已弃用：新数据始终为空串（保留列只为旧库兼容）。
 	systemPrompt := ""
-	if in.SystemPrompt != nil {
-		systemPrompt = *in.SystemPrompt
-	}
 	notes := ""
 	if in.Notes != nil {
 		notes = *in.Notes
@@ -438,9 +433,6 @@ func (a *App) updatePrompt(id int64, in PromptInput) (Prompt, error) {
 	if in.UserPrompt != nil {
 		next.UserPrompt = *in.UserPrompt
 	}
-	if in.SystemPrompt != nil {
-		next.SystemPrompt = *in.SystemPrompt
-	}
 	if in.Notes != nil {
 		next.Notes = *in.Notes
 	}
@@ -453,6 +445,7 @@ func (a *App) updatePrompt(id int64, in PromptInput) (Prompt, error) {
 	if in.Favorite != nil {
 		next.Favorite = *in.Favorite
 	}
+	next.SystemPrompt = "" // 已弃用字段：更新时清空旧数据
 	next.VersionNo = cur.VersionNo + 1
 	now := nowIso()
 	fav := 0
@@ -732,8 +725,8 @@ func (a *App) selectVersion(promptID int64, versionNo int) (*versionRow, error) 
 
 func snapshotText(v *versionRow) string {
 	trim := func(s string) string { return strings.TrimRight(s, " \t\r\n") }
-	return fmt.Sprintf("[title]\n%s\n[user_prompt]\n%s\n[system_prompt]\n%s\n[notes]\n%s\n",
-		trim(v.title), trim(v.userPrompt), trim(v.systemPrompt), trim(v.notes))
+	return fmt.Sprintf("[title]\n%s\n[user_prompt]\n%s\n[notes]\n%s\n",
+		trim(v.title), trim(v.userPrompt), trim(v.notes))
 }
 
 func (a *App) diffVersions(promptID int64, from, to int) (string, error) {
@@ -782,8 +775,8 @@ func (a *App) rollbackToVersion(promptID int64, versionNo int) (Prompt, error) {
 		return Prompt{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.Exec(`UPDATE prompts SET title=?, user_prompt=?, system_prompt=?, notes=?, version_no=?, updated_at=? WHERE id=?`,
-		snap.title, snap.userPrompt, snap.systemPrompt, snap.notes, next, now, promptID); err != nil {
+	if _, err := tx.Exec(`UPDATE prompts SET title=?, user_prompt=?, system_prompt='', notes=?, version_no=?, updated_at=? WHERE id=?`,
+		snap.title, snap.userPrompt, snap.notes, next, now, promptID); err != nil {
 		return Prompt{}, err
 	}
 	if _, err := tx.Exec(`INSERT INTO prompt_versions (prompt_id, version_no, title, user_prompt, system_prompt, notes, created_at)

@@ -8,7 +8,6 @@ import {
   SaveOutlined,
 } from '@ant-design/icons';
 import {
-  Alert,
   App as AntdApp,
   Breadcrumb,
   Button,
@@ -161,8 +160,6 @@ export default function PromptEditor({
     const payload: PromptWritable = {
       title: values.title ?? '',
       user_prompt: values.user_prompt ?? '',
-      // system_prompt 已弃用：手动编辑时保留旧数据不丢失；新建为空。旧内容请用「AI 修改」迁移合并进 user_prompt。
-      system_prompt: isNew ? '' : prompt.system_prompt,
       notes: values.notes ?? '',
       folder_id: values.folder_id ?? null,
       tags: values.tags ?? [],
@@ -248,15 +245,6 @@ export default function PromptEditor({
           />
         </Form.Item>
 
-        {!isNew && prompt.system_prompt.trim() !== '' && (
-          <Alert
-            type="warning"
-            showIcon
-            style={{ marginBottom: 12 }}
-            message="检测到旧版系统提示词内容（不会随提示词复制给 Agent）"
-            description="该字段已弃用。请点击右上角「AI 修改」，让助手把其中仍需要的执行要求合并进用户提示词并清空旧字段。"
-          />
-        )}
         <Form.Item name="notes" label="备注（notes）" style={{ marginBottom: 12 }}>
           <Input.TextArea rows={2} placeholder="使用说明、来源、注意事项" />
         </Form.Item>

@@ -4,7 +4,6 @@ export interface Prompt {
   id: number;
   title: string;
   user_prompt: string;
-  system_prompt: string;
   notes: string;
   folder_id: number | null;
   tags: string[];
@@ -27,7 +26,6 @@ export interface PromptListResponse {
 export interface PromptWritable {
   title?: string;
   user_prompt?: string;
-  system_prompt?: string;
   notes?: string;
   folder_id?: number | null;
   tags?: string[];
@@ -55,7 +53,6 @@ export interface VersionSummary {
 
 export interface RenderResult {
   user_prompt: string;
-  system_prompt: string;
   missing: string[];
 }
 

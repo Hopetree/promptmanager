@@ -10,12 +10,11 @@ import (
 )
 
 type ExportVersion struct {
-	VersionNo    int    `json:"version_no"`
-	Title        string `json:"title"`
-	UserPrompt   string `json:"user_prompt"`
-	SystemPrompt string `json:"system_prompt"`
-	Notes        string `json:"notes"`
-	CreatedAt    string `json:"created_at"`
+	VersionNo  int    `json:"version_no"`
+	Title      string `json:"title"`
+	UserPrompt string `json:"user_prompt"`
+	Notes      string `json:"notes"`
+	CreatedAt  string `json:"created_at"`
 }
 
 type ExportFolder struct {
@@ -31,17 +30,16 @@ type ExportTag struct {
 }
 
 type ExportPrompt struct {
-	ID           int64           `json:"id"`
-	Title        string          `json:"title"`
-	UserPrompt   string          `json:"user_prompt"`
-	SystemPrompt string          `json:"system_prompt"`
-	Notes        string          `json:"notes"`
-	FolderID     *int64          `json:"folder_id"`
-	Tags         []string        `json:"tags"`
-	Favorite     bool            `json:"favorite"`
-	CreatedAt    string          `json:"created_at"`
-	UpdatedAt    string          `json:"updated_at"`
-	Versions     []ExportVersion `json:"versions"`
+	ID         int64           `json:"id"`
+	Title      string          `json:"title"`
+	UserPrompt string          `json:"user_prompt"`
+	Notes      string          `json:"notes"`
+	FolderID   *int64          `json:"folder_id"`
+	Tags       []string        `json:"tags"`
+	Favorite   bool            `json:"favorite"`
+	CreatedAt  string          `json:"created_at"`
+	UpdatedAt  string          `json:"updated_at"`
+	Versions   []ExportVersion `json:"versions"`
 }
 
 type ExportFile struct {
@@ -114,19 +112,19 @@ func (a *App) buildExport() (ExportFile, error) {
 	}
 	_ = lrows.Close()
 	versions := map[int64][]ExportVersion{}
-	vrows, err := a.db.Query(`SELECT prompt_id, version_no, title, user_prompt, system_prompt, notes, created_at FROM prompt_versions ORDER BY prompt_id ASC, version_no ASC`)
+	vrows, err := a.db.Query(`SELECT prompt_id, version_no, title, user_prompt, notes, created_at FROM prompt_versions ORDER BY prompt_id ASC, version_no ASC`)
 	if err != nil {
 		return out, err
 	}
 	for vrows.Next() {
 		var pid int64
 		var v ExportVersion
-		if vrows.Scan(&pid, &v.VersionNo, &v.Title, &v.UserPrompt, &v.SystemPrompt, &v.Notes, &v.CreatedAt) == nil {
+		if vrows.Scan(&pid, &v.VersionNo, &v.Title, &v.UserPrompt, &v.Notes, &v.CreatedAt) == nil {
 			versions[pid] = append(versions[pid], v)
 		}
 	}
 	_ = vrows.Close()
-	prows, err := a.db.Query(`SELECT id, title, user_prompt, system_prompt, notes, folder_id, favorite, created_at, updated_at FROM prompts ORDER BY id ASC`)
+	prows, err := a.db.Query(`SELECT id, title, user_prompt, notes, folder_id, favorite, created_at, updated_at FROM prompts ORDER BY id ASC`)
 	if err != nil {
 		return out, err
 	}
@@ -134,7 +132,7 @@ func (a *App) buildExport() (ExportFile, error) {
 		var p ExportPrompt
 		var folder sql.NullInt64
 		var fav int
-		if err := prows.Scan(&p.ID, &p.Title, &p.UserPrompt, &p.SystemPrompt, &p.Notes, &folder, &fav, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		if err := prows.Scan(&p.ID, &p.Title, &p.UserPrompt, &p.Notes, &folder, &fav, &p.CreatedAt, &p.UpdatedAt); err != nil {
 			_ = prows.Close()
 			return out, err
 		}
@@ -285,7 +283,7 @@ func (a *App) parseImportFile(data any) (ExportFile, error) {
 		sort.Slice(versions, func(i, j int) bool { return versions[i].VersionNo < versions[j].VersionNo })
 		ep := ExportPrompt{
 			ID: *p.ID, Title: *p.Title, UserPrompt: *p.UserPrompt,
-			SystemPrompt: derefStr(p.SystemPrompt), Notes: derefStr(p.Notes),
+			Notes:    derefStr(p.Notes),
 			FolderID: p.FolderID, Tags: tags, Favorite: p.Favorite,
 			CreatedAt: derefFallback(p.CreatedAt, now), UpdatedAt: derefFallback(p.UpdatedAt, now),
 			Versions: versions,
@@ -412,12 +410,12 @@ func (a *App) replaceImport(file ExportFile) (ImportResult, error) {
 			fav = 1
 		}
 		if _, err := tx.Exec(`INSERT INTO prompts (id, title, user_prompt, system_prompt, notes, folder_id, favorite, version_no, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.ID, p.Title, p.UserPrompt, p.SystemPrompt, p.Notes, p.FolderID, fav, maxVersionNo(p.Versions), p.CreatedAt, p.UpdatedAt); err != nil {
+			VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?)`, p.ID, p.Title, p.UserPrompt, p.Notes, p.FolderID, fav, maxVersionNo(p.Versions), p.CreatedAt, p.UpdatedAt); err != nil {
 			return ImportResult{}, mapConstraintErr(err)
 		}
 		for _, v := range p.Versions {
 			if _, err := tx.Exec(`INSERT INTO prompt_versions (prompt_id, version_no, title, user_prompt, system_prompt, notes, created_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?)`, p.ID, v.VersionNo, v.Title, v.UserPrompt, v.SystemPrompt, v.Notes, v.CreatedAt); err != nil {
+				VALUES (?, ?, ?, ?, '', ?, ?)`, p.ID, v.VersionNo, v.Title, v.UserPrompt, v.Notes, v.CreatedAt); err != nil {
 				return ImportResult{}, mapConstraintErr(err)
 			}
 		}
@@ -520,14 +518,14 @@ func (a *App) mergeImport(file ExportFile) (ImportResult, error) {
 			fav = 1
 		}
 		res, err := tx.Exec(`INSERT INTO prompts (title, user_prompt, system_prompt, notes, folder_id, favorite, version_no, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.Title, p.UserPrompt, p.SystemPrompt, p.Notes, localFolder, fav, maxVersionNo(p.Versions), p.CreatedAt, p.UpdatedAt)
+			VALUES (?, ?, '', ?, ?, ?, ?, ?, ?)`, p.Title, p.UserPrompt, p.Notes, localFolder, fav, maxVersionNo(p.Versions), p.CreatedAt, p.UpdatedAt)
 		if err != nil {
 			return ImportResult{}, mapConstraintErr(err)
 		}
 		newID, _ := res.LastInsertId()
 		for _, v := range p.Versions {
 			if _, err := tx.Exec(`INSERT INTO prompt_versions (prompt_id, version_no, title, user_prompt, system_prompt, notes, created_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?)`, newID, v.VersionNo, v.Title, v.UserPrompt, v.SystemPrompt, v.Notes, v.CreatedAt); err != nil {
+				VALUES (?, ?, ?, ?, '', ?, ?)`, newID, v.VersionNo, v.Title, v.UserPrompt, v.Notes, v.CreatedAt); err != nil {
 				return ImportResult{}, mapConstraintErr(err)
 			}
 		}

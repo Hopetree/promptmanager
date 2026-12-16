@@ -522,18 +522,35 @@ func TestMultiplePendingActionsAwaitAllConfirmations(t *testing.T) {
 	}
 }
 
-func TestUserPromptIsCoreAndSystemPromptIsOptimizerNote(t *testing.T) {
+func TestSystemPromptDeprecatedAndNotExposed(t *testing.T) {
 	a := newTestApp(t)
 	cookie := a.testSession(t)
 	srv := httptest.NewServer(a)
 	defer srv.Close()
+	// Writing system_prompt through the public API is rejected (field deprecated).
+	code, _, _ := apiJSON(t, srv.Config.Handler, "POST", "/api/prompts", cookie, "", map[string]any{
+		"title": "字段语义", "user_prompt": "你好 {{name}}", "system_prompt": "旧说明",
+	})
+	if code != 400 {
+		t.Fatalf("system_prompt should be rejected, got %d", code)
+	}
 	_, p, raw := apiJSON(t, srv.Config.Handler, "POST", "/api/prompts", cookie, "", map[string]any{
-		"title": "字段语义", "user_prompt": "你好 {{name}}，执行这个任务", "system_prompt": "优化说明：保持 {{tone}} 风格",
+		"title": "字段语义", "user_prompt": "你好 {{name}}，执行这个任务",
 	})
 	if p["id"] == nil {
 		t.Fatalf("create: %s", raw)
 	}
+	if strings.Contains(raw, "system_prompt") {
+		t.Fatalf("prompt response must not expose system_prompt: %s", raw)
+	}
 	id := int64(p["id"].(float64))
+	// Even legacy data stored in the column must not leak through public APIs or rendering.
+	_, _ = a.db.Exec(`UPDATE prompts SET system_prompt = 'legacy optimizer note {{tone}}' WHERE id = ?`, id)
+	_, got, raw := apiJSON(t, srv.Config.Handler, "GET", fmt.Sprintf("/api/prompts/%d", id), cookie, "", nil)
+	if strings.Contains(raw, "system_prompt") || strings.Contains(raw, "legacy optimizer") {
+		t.Fatalf("legacy system_prompt leaked: %s", raw)
+	}
+	_ = got
 	_, vars, raw := apiJSON(t, srv.Config.Handler, "GET", fmt.Sprintf("/api/prompts/%d/variables", id), cookie, "", nil)
 	list := vars["variables"].([]any)
 	if len(list) != 1 || list[0] != "name" {
@@ -543,7 +560,7 @@ func TestUserPromptIsCoreAndSystemPromptIsOptimizerNote(t *testing.T) {
 	if rendered["user_prompt"] != "你好 张三，执行这个任务" || len(rendered["missing"].([]any)) != 0 {
 		t.Fatalf("user_prompt render wrong: %s", raw)
 	}
-	if rendered["system_prompt"] != "优化说明：保持 {{tone}} 风格" {
-		t.Fatalf("system_prompt must not be rendered as execution content: %s", raw)
+	if strings.Contains(raw, "system_prompt") {
+		t.Fatalf("render must not return system_prompt: %s", raw)
 	}
 }

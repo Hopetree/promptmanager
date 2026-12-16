@@ -29,7 +29,6 @@ const EMPTY_DRAFT: Prompt = {
   id: 0,
   title: '',
   user_prompt: '',
-  system_prompt: '',
   notes: '',
   folder_id: null,
   tags: [],
