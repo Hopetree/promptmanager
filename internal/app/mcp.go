@@ -371,15 +371,14 @@ func (a *App) tools() []Tool {
 		},
 		{
 			Name: "prompt_create", Title: "新建提示词", Group: "提示词", Scope: "write",
-			Description: "新建提示词，自动生成首版。user_prompt 是唯一会被复制给 agent 执行的完整提示词，必须自包含；system_prompt 仅为可选的平台 AI 优化说明，默认留空。",
+			Description: "新建提示词，自动生成首版。user_prompt 是唯一会被复制给 agent 执行的完整提示词，必须自包含；不要写入 system_prompt（已弃用，保持留空）。",
 			InputSchema: schemaObj(map[string]any{
-				"title":         propString("标题"),
-				"user_prompt":   propString("核心内容：完整、自包含、会被复制给 agent 执行的提示词（含角色/任务/约束/输出格式/变量占位，不依赖 system_prompt）"),
-				"system_prompt": propString("可选：仅平台 AI 助手优化本提示词时参考的补充说明，不随提示词复制，默认留空"),
-				"notes":         propString("备注/使用说明"),
-				"folder_id":     propNullable([]string{"integer", "null"}, "文件夹 id 或 null"),
-				"tags":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-				"favorite":      propBool("是否收藏"),
+				"title":       propString("标题"),
+				"user_prompt": propString("核心内容：完整、自包含、会被复制给 agent 执行的提示词（含角色/任务/约束/输出格式/变量占位，不依赖 system_prompt）"),
+				"notes":       propString("备注/使用说明"),
+				"folder_id":   propNullable([]string{"integer", "null"}, "文件夹 id 或 null"),
+				"tags":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"favorite":    propBool("是否收藏"),
 			}),
 			Handler: func(p Principal, args map[string]any) (any, error) {
 				in, err := promptInputFromArgs(args, true)
@@ -391,11 +390,11 @@ func (a *App) tools() []Tool {
 		},
 		{
 			Name: "prompt_update", Title: "更新提示词", Group: "提示词", Scope: "write",
-			Description: "按字段更新提示词（只提交需要改的字段），每次更新自动生成新版本。user_prompt 是唯一复制给 agent 执行的完整提示词；system_prompt 仅是可选的平台 AI 优化说明。",
+			Description: "按字段更新提示词（只提交需要改的字段），每次更新自动生成新版本。user_prompt 是唯一复制给 agent 执行的完整提示词；system_prompt 已弃用（仅兼容旧版，可在迁移旧内容后传空字符串清空）。",
 			InputSchema: schemaObj(map[string]any{
 				"id": propInt("prompt id"), "title": propString("标题"),
 				"user_prompt":   propString("核心内容：完整、自包含、会被复制给 agent 执行的提示词（不依赖 system_prompt）"),
-				"system_prompt": propString("可选：仅平台 AI 助手优化本提示词时参考的补充说明，不随提示词复制"),
+				"system_prompt": propString("已弃用：仅用于清空旧版遗留（传空字符串 \"\"）；不要写入优化说明"),
 				"notes":         propString("备注/使用说明"),
 				"folder_id":     propNullable([]string{"integer", "null"}, "文件夹 id 或 null"),
 				"tags":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}},

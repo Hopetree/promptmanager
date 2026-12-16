@@ -8,6 +8,7 @@ import {
   SaveOutlined,
 } from '@ant-design/icons';
 import {
+  Alert,
   App as AntdApp,
   Breadcrumb,
   Button,
@@ -67,7 +68,6 @@ interface PromptEditorProps {
 interface EditorForm {
   title: string;
   user_prompt: string;
-  system_prompt: string;
   notes: string;
   folder_id: number | null;
   tags: string[];
@@ -120,7 +120,6 @@ export default function PromptEditor({
       form.setFieldsValue({
         title: source.title,
         user_prompt: source.user_prompt,
-        system_prompt: source.system_prompt,
         notes: source.notes,
         folder_id: source.folder_id,
         tags: source.tags,
@@ -162,7 +161,8 @@ export default function PromptEditor({
     const payload: PromptWritable = {
       title: values.title ?? '',
       user_prompt: values.user_prompt ?? '',
-      system_prompt: values.system_prompt ?? '',
+      // system_prompt 已弃用：手动编辑时保留旧数据不丢失；新建为空。旧内容请用「AI 修改」迁移合并进 user_prompt。
+      system_prompt: isNew ? '' : prompt.system_prompt,
       notes: values.notes ?? '',
       folder_id: values.folder_id ?? null,
       tags: values.tags ?? [],
@@ -200,7 +200,6 @@ export default function PromptEditor({
   };
 
   const userPrompt = Form.useWatch('user_prompt', form) ?? '';
-  const systemPrompt = Form.useWatch('system_prompt', form) ?? '';
 
   const formColumn = (
     <Card styles={{ body: { padding: 16 } }}>
@@ -248,14 +247,16 @@ export default function PromptEditor({
             style={fullscreen ? { height: '72vh', minHeight: '72vh' } : undefined}
           />
         </Form.Item>
-        <Form.Item
-          name="system_prompt"
-          style={{ marginBottom: 12 }}
-          label={<span>AI 优化说明（system_prompt，可选）</span>}
-          extra="仅平台 AI 助手优化本提示词时参考，不会复制给 Agent；请把所有执行要求写在用户提示词中"
-        >
-          <Input.TextArea rows={2} placeholder="可选：只给平台 AI 助手的补充优化要求，例如保持某类输出风格" />
-        </Form.Item>
+
+        {!isNew && prompt.system_prompt.trim() !== '' && (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginBottom: 12 }}
+            message="检测到旧版系统提示词内容（不会随提示词复制给 Agent）"
+            description="该字段已弃用。请点击右上角「AI 修改」，让助手把其中仍需要的执行要求合并进用户提示词并清空旧字段。"
+          />
+        )}
         <Form.Item name="notes" label="备注（notes）" style={{ marginBottom: 12 }}>
           <Input.TextArea rows={2} placeholder="使用说明、来源、注意事项" />
         </Form.Item>
@@ -400,12 +401,7 @@ export default function PromptEditor({
                 <LazyMarkdownPreview
                   /* FR-68：备注**不做** Markdown 预览与渲染 —— 字段列表只留用户 / 系统提示词两项
                      （备注输入框仍是普通多行文本；它的纯文本展示由详情面的 pm-detail-notes 承担）。 */
-                  fields={[
-                    { key: 'user_prompt', label: '用户提示词', text: userPrompt },
-                    ...(systemPrompt.trim() === ''
-                      ? []
-                      : [{ key: 'system_prompt', label: 'AI 优化说明（不参与执行）', text: systemPrompt }]),
-                  ]}
+                  fields={[{ key: 'user_prompt', label: '用户提示词', text: userPrompt }]}
                 />
               </Suspense>
             </Card>

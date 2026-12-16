@@ -82,7 +82,8 @@ export function PromptDetailPanel({
   const [fullscreen, setFullscreen] = useState(false);
   const versionsRef = useRef<HTMLDivElement | null>(null);
 
-  const fieldText = field === 'user_prompt' ? prompt.user_prompt : prompt.system_prompt;
+  const hasLegacySystem = prompt.system_prompt.trim() !== '';
+  const fieldText = field === 'system_prompt' && hasLegacySystem ? prompt.system_prompt : prompt.user_prompt;
 
   /** FR-78：文件夹下拉的选项 —— 「未归类」(value 0) + 全部文件夹树（同编辑器用的 buildFolderTree）。 */
   const folderTreeData = [{ value: 0, title: '未归类', key: 0, children: [] }, ...buildFolderTree(folders)];
@@ -206,11 +207,11 @@ export function PromptDetailPanel({
         <Flex data-testid="pm-detail-fields" align="center" gap={8} wrap style={{ marginBottom: 8 }}>
           <Segmented
             size="small"
-            value={field}
+            value={hasLegacySystem ? field : 'user_prompt'}
             onChange={(value) => setField(value as DetailField)}
             options={[
               { value: 'user_prompt', label: '用户提示词' },
-              { value: 'system_prompt', label: 'AI 优化说明' },
+              ...(hasLegacySystem ? [{ value: 'system_prompt', label: '旧版系统提示词（不复制）' }] : []),
             ]}
           />
           <Segmented
