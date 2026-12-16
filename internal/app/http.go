@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"promptmanager/internal/webdist"
 )
@@ -934,6 +935,9 @@ func (a *App) handleRenderMarkdown(w http.ResponseWriter, r *http.Request) error
 	md, err := rawToString(raw, "markdown", true)
 	if err != nil {
 		return err
+	}
+	if utf8.RuneCountInString(md) > 200_000 {
+		return invalidBody(map[string]any{"path": "markdown", "message": "markdown 不能超过 200000 字符"})
 	}
 	writeJSON(w, map[string]any{"html": renderMarkdown(md)})
 	return nil

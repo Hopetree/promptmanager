@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"regexp"
+	"sync"
 
 	"github.com/microcosm-cc/bluemonday"
 	"github.com/yuin/goldmark"
@@ -21,9 +22,20 @@ var mdPolicy = func() *bluemonday.Policy {
 	return p
 }()
 
+// renderMarkdown 用可复用的 bytes.Buffer 承接 Goldmark 输出，避免每次预览都分配缓冲；
+// 超过 256KB 的大缓冲直接丢弃，防止池长期占用内存。
+var mdBufferPool = sync.Pool{New: func() any { return &bytes.Buffer{} }}
+
 func renderMarkdown(markdown string) string {
-	var buf bytes.Buffer
-	if err := md.Convert([]byte(markdown), &buf); err != nil {
+	buf := mdBufferPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	defer func() {
+		if cap(buf.Bytes()) <= 256*1024 {
+			buf.Reset()
+			mdBufferPool.Put(buf)
+		}
+	}()
+	if err := md.Convert([]byte(markdown), buf); err != nil {
 		return ""
 	}
 	return string(mdPolicy.SanitizeBytes(buf.Bytes()))
