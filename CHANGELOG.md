@@ -19,7 +19,7 @@
 - **独立管理后台 `/admin`**：左侧菜单承载管理概览、AI 助手、模型配置、MCP 接入、API 令牌、使用统计、数据与同步、系统信息。
 - **完整 MCP**：统一工具注册表提供 21 个工具（8 只读 + 13 写入），支持无状态 Streamable HTTP `POST /mcp` 与 `promptmanager mcp` stdio；按令牌 `read`/`write` scope 鉴权；管理后台提供实时工具清单与接入配置。
 - **大模型能力**：单一 OpenAI 兼容模型配置（Base URL / API Key 加密存储 / 模型 / Temperature / 连通性测试）；AI 助手流式对话、历史会话、工具调用可视化；删除/回滚等破坏性操作需用户确认后执行。
-- **提示词定向对话**：在详情 / 卡片 / 表格 / 编辑器提供「AI 修改」入口，对话绑定到具体提示词并按其 id 注入上下文；每提示词可维护多个独立会话；历史记录展示工具调用过程；刷新后恢复待确认动作；多个待确认动作全部处理完才继续模型回合；AI 修改后主工作区自动刷新。
+- **提示词定向对话**：在详情 / 卡片 / 表格 / 编辑器提供「AI 修改」入口，对话绑定到具体提示词并按其 id 注入上下文；每提示词可维护多个独立会话；历史记录展示工具调用过程；刷新后恢复待确认动作；多个待确认动作全部处理完才继续模型回合；AI 修改后主工作区自动刷新；对话工具步骤默认折叠、展开后参数/结果在卡片内自动换行并限高滚动，修复长 JSON 撑破对话卡片的布局溢出。
 - **迁移 008/009**：`llm_config`、`llm_conversations`（含 `prompt_id` 绑定）、`llm_messages`、`llm_pending_actions`。
 - **CLI**：`promptmanager serve|migrate|healthcheck|user|token|export|get|render|mcp|version`。
 

@@ -4,6 +4,7 @@ import {
   DeleteOutlined,
   LoadingOutlined,
   PlusOutlined,
+  RightOutlined,
   RobotOutlined,
   SendOutlined,
   SettingOutlined,
@@ -23,6 +24,7 @@ import {
   Tag,
   Typography,
 } from 'antd';
+import type { CSSProperties } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, describeError, streamSSE } from '../api';
 import type { LLMConversation, LLMMessage, PendingLLMAction } from '../types';
@@ -54,6 +56,23 @@ interface ChatPanelProps {
   /** 聊天区域高度（例如 'calc(100vh - 220px)'） */
   height?: number | string;
 }
+
+const CODE_BLOCK_STYLE: CSSProperties = {
+  margin: 0,
+  padding: 8,
+  background: 'rgba(127,127,127,0.08)',
+  borderRadius: 6,
+  fontSize: 11,
+  lineHeight: 1.55,
+  whiteSpace: 'pre-wrap',
+  wordBreak: 'break-word',
+  overflowWrap: 'anywhere',
+  maxHeight: 220,
+  overflowY: 'auto',
+  overflowX: 'hidden',
+  maxWidth: '100%',
+  boxSizing: 'border-box',
+};
 
 const READ_ONLY_TOOLS = new Set([
   'prompt_search',
@@ -165,9 +184,19 @@ export default function ChatPanel({
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [configOk, setConfigOk] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [expandedTools, setExpandedTools] = useState<Set<string>>(new Set());
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const dataChangedRef = useRef(onDataChanged);
   dataChangedRef.current = onDataChanged;
+
+  const toggleTool = useCallback((key: string): void => {
+    setExpandedTools((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
 
   const handleError = useCallback(
     (caught: unknown): void => {
@@ -185,6 +214,7 @@ export default function ChatPanel({
   const loadConversation = useCallback(
     async (id: string): Promise<void> => {
       setCurrentId(id);
+      setExpandedTools(new Set());
       setLoadingHistory(true);
       setError(null);
       try {
@@ -227,6 +257,7 @@ export default function ChatPanel({
     let alive = true;
     setCurrentId(null);
     setItems([]);
+    setExpandedTools(new Set());
     setError(null);
     void (async () => {
       try {
@@ -254,6 +285,7 @@ export default function ChatPanel({
     if (streaming) return;
     setCurrentId(null);
     setItems([]);
+    setExpandedTools(new Set());
     setError(null);
   };
 
@@ -437,7 +469,7 @@ export default function ChatPanel({
       : ['优化这条提示词的表达，使它更清晰', '补充系统提示词，让输出更稳定', '精简用户提示词但保留关键要求', '给这条提示词添加合适的标签'];
 
   return (
-    <Flex vertical gap={12} style={{ width: '100%' }}>
+    <Flex vertical gap={12} style={{ width: '100%', minWidth: 0, maxWidth: '100%' }}>
       {promptId !== undefined && (
         <Alert
           type="info"
@@ -506,10 +538,32 @@ export default function ChatPanel({
 
       <Card
         size="small"
-        styles={{ body: { padding: 0 } }}
-        style={{ height, display: 'flex', flexDirection: 'column' }}
+        data-testid="pm-chat-card"
+        styles={{
+          body: {
+            padding: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            flex: '1 1 auto',
+            minHeight: 0,
+            minWidth: 0,
+            overflow: 'hidden',
+          },
+        }}
+        style={{
+          height,
+          minHeight: 0,
+          maxWidth: '100%',
+          minWidth: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+        }}
       >
-        <div style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
+        <div
+          data-testid="pm-chat-scroll"
+          style={{ flex: 1, minHeight: 0, minWidth: 0, overflowY: 'auto', overflowX: 'hidden', padding: 16 }}
+        >
           {loadingHistory ? (
             <Flex align="center" justify="center" style={{ height: '100%' }}>
               <Space>
@@ -527,7 +581,9 @@ export default function ChatPanel({
                       {promptId === undefined ? '用自然语言管理提示词' : '直接描述你想怎么修改这条提示词'}
                     </Typography.Text>
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      无需说明是哪一条：当前对话已绑定到这条提示词，直接说修改要求即可。
+                      {promptId === undefined
+                        ? '例如：「帮我新建一个代码审查提示词，包含语言和代码两个变量」'
+                        : '无需说明是哪一条：当前对话已绑定到这条提示词，直接说修改要求即可。'}
                     </Typography.Text>
                   </Space>
                 }
@@ -541,7 +597,7 @@ export default function ChatPanel({
               </Flex>
             </Flex>
           ) : (
-            <Flex vertical gap={12}>
+            <Flex vertical gap={12} style={{ minWidth: 0, maxWidth: '100%' }}>
               {items.map((item) => {
                 if (item.kind === 'user') {
                   return (
@@ -549,12 +605,15 @@ export default function ChatPanel({
                       <div
                         style={{
                           maxWidth: '85%',
+                          minWidth: 0,
+                          boxSizing: 'border-box',
                           padding: '8px 12px',
                           borderRadius: 12,
                           background: 'var(--pm-accent, #1677ff)',
                           color: '#fff',
                           whiteSpace: 'pre-wrap',
                           wordBreak: 'break-word',
+                          overflowWrap: 'anywhere',
                         }}
                       >
                         {item.text}
@@ -568,11 +627,14 @@ export default function ChatPanel({
                       <div
                         style={{
                           maxWidth: '92%',
+                          minWidth: 0,
+                          boxSizing: 'border-box',
                           padding: '8px 12px',
                           borderRadius: 12,
                           background: 'rgba(127,127,127,0.08)',
                           whiteSpace: 'pre-wrap',
                           wordBreak: 'break-word',
+                          overflowWrap: 'anywhere',
                           lineHeight: 1.65,
                         }}
                       >
@@ -589,48 +651,104 @@ export default function ChatPanel({
                   );
                 }
                 if (item.kind === 'tool') {
+                  const open = expandedTools.has(item.key);
                   return (
                     <Card
                       key={item.key}
                       size="small"
-                      styles={{ body: { padding: 10 } }}
+                      role="button"
+                      tabIndex={0}
+                      aria-expanded={open}
+                      onClick={() => toggleTool(item.key)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          toggleTool(item.key);
+                        }
+                      }}
+                      className="pm-chat-tool-card"
+                      style={{
+                        width: '100%',
+                        maxWidth: '100%',
+                        minWidth: 0,
+                        overflow: 'hidden',
+                        cursor: 'pointer',
+                      }}
+                      styles={{
+                        header: { padding: '6px 10px', minWidth: 0, overflow: 'hidden' },
+                        body: {
+                          display: open ? 'block' : 'none',
+                          padding: 10,
+                          minWidth: 0,
+                          maxWidth: '100%',
+                          overflow: 'hidden',
+                          boxSizing: 'border-box',
+                        },
+                      }}
                       title={
-                        <Space size={6}>
-                          <ToolOutlined />
-                          <Typography.Text style={{ fontSize: 12 }}>
+                        <Flex align="center" gap={6} style={{ minWidth: 0, overflow: 'hidden' }}>
+                          <ToolOutlined style={{ flex: '0 0 auto' }} />
+                          <Typography.Text ellipsis style={{ fontSize: 12, minWidth: 0 }}>
                             {item.toolTitle === undefined ? '工具调用' : item.toolTitle} ·{' '}
                             <span className="pm-mono">{item.toolName ?? ''}</span>
                           </Typography.Text>
-                        </Space>
+                        </Flex>
                       }
                       extra={
-                        item.running === true ? (
-                          <Tag icon={<LoadingOutlined />} color="processing">
-                            执行中
-                          </Tag>
-                        ) : item.ok === true ? (
-                          <Tag icon={<CheckOutlined />} color="green">
-                            成功
-                          </Tag>
-                        ) : (
-                          <Tag icon={<CloseOutlined />} color="red">
-                            失败
-                          </Tag>
-                        )
+                        <Space size={4} style={{ flex: '0 0 auto' }}>
+                          {item.running === true ? (
+                            <Tag icon={<LoadingOutlined />} color="processing" style={{ marginInlineEnd: 0 }}>
+                              执行中
+                            </Tag>
+                          ) : item.ok === true ? (
+                            <Tag icon={<CheckOutlined />} color="green" style={{ marginInlineEnd: 0 }}>
+                              成功
+                            </Tag>
+                          ) : (
+                            <Tag icon={<CloseOutlined />} color="red" style={{ marginInlineEnd: 0 }}>
+                              失败
+                            </Tag>
+                          )}
+                          <RightOutlined
+                            aria-label={open ? '收起步骤' : '展开步骤'}
+                            style={{
+                              fontSize: 11,
+                              color: 'rgba(127,127,127,0.8)',
+                              transform: open ? 'rotate(90deg)' : 'none',
+                              transition: 'transform 0.2s ease',
+                            }}
+                          />
+                        </Space>
                       }
                     >
-                      {item.toolArgs !== undefined && (
-                        <pre className="pm-mono" style={{ margin: 0, fontSize: 11, maxHeight: 120, overflow: 'auto' }}>
-                          {pretty(item.toolArgs)}
-                        </pre>
-                      )}
-                      {item.running !== true && item.toolResult !== undefined && (
-                        <pre
-                          className="pm-mono"
-                          style={{ margin: '8px 0 0', fontSize: 11, maxHeight: 200, overflow: 'auto' }}
-                        >
-                          {pretty(item.toolResult)}
-                        </pre>
+                      {open && (
+                        <Flex vertical gap={8} style={{ minWidth: 0, maxWidth: '100%' }}>
+                          {item.toolArgs !== undefined && (
+                            <div style={{ minWidth: 0 }}>
+                              <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                                调用参数
+                              </Typography.Text>
+                              <pre className="pm-mono" style={CODE_BLOCK_STYLE}>
+                                {pretty(item.toolArgs)}
+                              </pre>
+                            </div>
+                          )}
+                          {item.running !== true && item.toolResult !== undefined && (
+                            <div style={{ minWidth: 0 }}>
+                              <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                                执行结果
+                              </Typography.Text>
+                              <pre className="pm-mono" style={CODE_BLOCK_STYLE}>
+                                {pretty(item.toolResult)}
+                              </pre>
+                            </div>
+                          )}
+                          {item.running === true && (
+                            <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                              正在执行，请稍候…
+                            </Typography.Text>
+                          )}
+                        </Flex>
                       )}
                     </Card>
                   );
@@ -639,7 +757,8 @@ export default function ChatPanel({
                   <Card
                     key={item.key}
                     size="small"
-                    style={{ borderColor: '#d48806' }}
+                    style={{ borderColor: '#d48806', width: '100%', maxWidth: '100%', minWidth: 0, overflow: 'hidden' }}
+                    styles={{ header: { minWidth: 0, overflow: 'hidden' }, body: { minWidth: 0, overflow: 'hidden' } }}
                     title={
                       <Space size={6}>
                         <Typography.Text strong style={{ fontSize: 12 }}>
@@ -657,7 +776,7 @@ export default function ChatPanel({
                           ? '该操作具有破坏性，需要你的确认后才会执行。'
                           : item.description}
                       </Typography.Text>
-                      <pre className="pm-mono" style={{ margin: 0, fontSize: 11, maxHeight: 140, overflow: 'auto' }}>
+                      <pre className="pm-mono" style={{ ...CODE_BLOCK_STYLE, maxHeight: 160 }}>
                         {pretty(item.toolArgs)}
                       </pre>
                       {item.actionStatus === 'pending' && (
@@ -684,7 +803,7 @@ export default function ChatPanel({
             </Flex>
           )}
         </div>
-        <div style={{ borderTop: '1px solid rgba(127,127,127,0.18)', padding: 10 }}>
+        <div style={{ flexShrink: 0, minWidth: 0, borderTop: '1px solid rgba(127,127,127,0.18)', padding: 10 }}>
           {error !== null && (
             <Alert type="error" message={error} showIcon style={{ marginBottom: 8 }} closable onClose={() => setError(null)} />
           )}
