@@ -1,0 +1,879 @@
+package app
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+)
+
+type Tool struct {
+	Name        string
+	Title       string
+	Description string
+	Group       string
+	Scope       string
+	Destructive bool
+	InputSchema map[string]any
+	Handler     func(p Principal, args map[string]any) (any, error)
+}
+
+func schemaObj(props map[string]any, required ...string) map[string]any {
+	s := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
+	if len(required) > 0 {
+		s["required"] = required
+	}
+	return s
+}
+
+func prop(typ, desc string) map[string]any { return map[string]any{"type": typ, "description": desc} }
+func propNullable(types []string, desc string) map[string]any {
+	return map[string]any{"type": types, "description": desc}
+}
+func propInt(desc string) map[string]any    { return prop("integer", desc) }
+func propString(desc string) map[string]any { return prop("string", desc) }
+func propBool(desc string) map[string]any   { return prop("boolean", desc) }
+
+func argString(args map[string]any, key string) (string, bool, error) {
+	v, ok := args[key]
+	if !ok || v == nil {
+		return "", false, nil
+	}
+	s, ok := v.(string)
+	if !ok {
+		return "", true, invalidBody(map[string]any{"path": key, "message": "必须是字符串"})
+	}
+	return s, true, nil
+}
+
+func argInt(args map[string]any, key string) (int64, bool, error) {
+	v, ok := args[key]
+	if !ok || v == nil {
+		return 0, false, nil
+	}
+	switch n := v.(type) {
+	case float64:
+		if n != float64(int64(n)) {
+			return 0, true, invalidBody(map[string]any{"path": key, "message": "必须是整数"})
+		}
+		return int64(n), true, nil
+	case int:
+		return int64(n), true, nil
+	case int64:
+		return n, true, nil
+	case json.Number:
+		i, err := n.Int64()
+		if err != nil {
+			return 0, true, invalidBody(map[string]any{"path": key, "message": "必须是整数"})
+		}
+		return i, true, nil
+	default:
+		return 0, true, invalidBody(map[string]any{"path": key, "message": "必须是整数"})
+	}
+}
+
+func argBool(args map[string]any, key string) (bool, bool, error) {
+	v, ok := args[key]
+	if !ok || v == nil {
+		return false, false, nil
+	}
+	b, ok := v.(bool)
+	if !ok {
+		return false, true, invalidBody(map[string]any{"path": key, "message": "必须是布尔值"})
+	}
+	return b, true, nil
+}
+
+func argStringSlice(args map[string]any, key string) ([]string, bool, error) {
+	v, ok := args[key]
+	if !ok || v == nil {
+		return nil, false, nil
+	}
+	arr, ok := v.([]any)
+	if !ok {
+		if ss, ok2 := v.([]string); ok2 {
+			return ss, true, nil
+		}
+		return nil, true, invalidBody(map[string]any{"path": key, "message": "必须是字符串数组"})
+	}
+	out := make([]string, 0, len(arr))
+	for _, item := range arr {
+		s, ok := item.(string)
+		if !ok {
+			return nil, true, invalidBody(map[string]any{"path": key, "message": "必须是字符串数组"})
+		}
+		out = append(out, s)
+	}
+	return out, true, nil
+}
+
+func argIntSlice(args map[string]any, key string) ([]int64, bool, error) {
+	v, ok := args[key]
+	if !ok || v == nil {
+		return nil, false, nil
+	}
+	arr, ok := v.([]any)
+	if !ok {
+		return nil, true, invalidBody(map[string]any{"path": key, "message": "必须是整数数组"})
+	}
+	out := make([]int64, 0, len(arr))
+	for _, item := range arr {
+		switch n := item.(type) {
+		case float64:
+			if n != float64(int64(n)) {
+				return nil, true, invalidBody(map[string]any{"path": key, "message": "必须是整数数组"})
+			}
+			out = append(out, int64(n))
+		case json.Number:
+			i, err := n.Int64()
+			if err != nil {
+				return nil, true, invalidBody(map[string]any{"path": key, "message": "必须是整数数组"})
+			}
+			out = append(out, i)
+		default:
+			return nil, true, invalidBody(map[string]any{"path": key, "message": "必须是整数数组"})
+		}
+	}
+	return out, true, nil
+}
+
+func promptInputFromArgs(args map[string]any, forCreate bool) (PromptInput, error) {
+	var in PromptInput
+	for key := range args {
+		switch key {
+		case "title", "user_prompt", "system_prompt", "notes":
+			s, ok, err := argString(args, key)
+			if err != nil {
+				return in, err
+			}
+			if ok {
+				switch key {
+				case "title":
+					in.Title = &s
+				case "user_prompt":
+					in.UserPrompt = &s
+				case "system_prompt":
+					in.SystemPrompt = &s
+				case "notes":
+					in.Notes = &s
+				}
+			}
+		case "folder_id":
+			in.FolderIDSet = true
+			if args[key] == nil {
+				in.FolderID = nil
+			} else {
+				id, _, err := argInt(args, key)
+				if err != nil || id < 1 {
+					return in, invalidBody(map[string]any{"path": "folder_id", "message": "必须是 >= 1 的整数或 null"})
+				}
+				in.FolderID = &id
+			}
+		case "tags":
+			tags, ok, err := argStringSlice(args, key)
+			if err != nil {
+				return in, err
+			}
+			if ok {
+				in.TagsSet = true
+				in.Tags = tags
+			}
+		case "favorite":
+			b, ok, err := argBool(args, key)
+			if err != nil {
+				return in, err
+			}
+			if ok {
+				in.Favorite = &b
+			}
+		case "id":
+			if forCreate {
+				return in, invalidBody(map[string]any{"path": "id", "message": "创建时不允许传 id"})
+			}
+		default:
+			return in, invalidBody(map[string]any{"path": key, "message": "不支持的参数"})
+		}
+	}
+	return in, nil
+}
+
+func (a *App) tools() []Tool {
+	return []Tool{
+		{
+			Name: "prompt_search", Title: "检索提示词", Group: "提示词", Scope: "read",
+			Description: "按关键词、文件夹、标签、收藏筛选提示词，返回 id、标题、标签、更新时间与取用统计（不含正文）。",
+			InputSchema: schemaObj(map[string]any{
+				"q":         propString("关键词（中文可用；为空表示不过滤）"),
+				"folder_id": propNullable([]string{"integer", "null"}, "文件夹 id（包含全部后代文件夹）；null 表示不限"),
+				"tag":       propNullable([]string{"string", "null"}, "标签名；null 表示不限"),
+				"favorite":  propNullable([]string{"boolean", "null"}, "仅看收藏"),
+				"sort":      map[string]any{"type": "string", "enum": []string{"updated", "recent_used", "custom"}, "description": "排序方式"},
+				"limit":     propInt("返回条数（1-200，默认 20）"),
+				"offset":    propInt("偏移量，默认 0"),
+			}),
+			Handler: func(p Principal, args map[string]any) (any, error) {
+				q, _, _ := argString(args, "q")
+				tag, tagSet, err := argString(args, "tag")
+				if err != nil {
+					return nil, err
+				}
+				var tagPtr *string
+				if tagSet {
+					tagPtr = &tag
+				}
+				fav, favSet, err := argBool(args, "favorite")
+				if err != nil {
+					return nil, err
+				}
+				var favPtr *bool
+				if favSet {
+					favPtr = &fav
+				}
+				var folderPtr *int64
+				if args["folder_id"] != nil {
+					id, _, err := argInt(args, "folder_id")
+					if err != nil {
+						return nil, err
+					}
+					folderPtr = &id
+				}
+				sortBy, _, _ := argString(args, "sort")
+				if sortBy == "" {
+					sortBy = "updated"
+				}
+				limit64, _, err := argInt(args, "limit")
+				if err != nil {
+					return nil, err
+				}
+				offset64, _, err := argInt(args, "offset")
+				if err != nil {
+					return nil, err
+				}
+				limit := int(limit64)
+				if limit <= 0 {
+					limit = 20
+				}
+				if limit > 200 {
+					limit = 200
+				}
+				offset := int(offset64)
+				if offset < 0 {
+					offset = 0
+				}
+				return a.listPrompts(ListParams{Q: q, FolderID: folderPtr, Tag: tagPtr, Favorite: favPtr, Sort: sortBy, Limit: limit, Offset: offset})
+			},
+		},
+		{
+			Name: "prompt_get", Title: "获取提示词详情", Group: "提示词", Scope: "read",
+			Description: "按 id 取提示词完整内容（用户提示词、系统提示词、备注、标签、变量列表）。本次查看会记入使用留痕。",
+			InputSchema: schemaObj(map[string]any{"id": propInt("prompt id")}, "id"),
+			Handler: func(p Principal, args map[string]any) (any, error) {
+				id, _, err := argInt(args, "id")
+				if err != nil || id < 1 {
+					return nil, invalidBody(map[string]any{"path": "id", "message": "必须提供正整数 id"})
+				}
+				prompt, err := a.getPrompt(id)
+				if err != nil {
+					return nil, err
+				}
+				if prompt == nil {
+					return nil, notFound()
+				}
+				_ = a.recordUsageKind(id, p, "view")
+				return map[string]any{"prompt": prompt, "variables": extractVariables(prompt.UserPrompt, prompt.SystemPrompt)}, nil
+			},
+		},
+		{
+			Name: "prompt_render", Title: "渲染提示词", Group: "提示词", Scope: "read",
+			Description: "用给定变量值渲染 {{变量}} 得到成品文本；未提供的变量原样保留并列入 missing。本次取用会记入使用记录。",
+			InputSchema: schemaObj(map[string]any{
+				"id":     propInt("prompt id"),
+				"values": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "变量名到字符串值的映射"},
+			}, "id"),
+			Handler: func(p Principal, args map[string]any) (any, error) {
+				id, _, err := argInt(args, "id")
+				if err != nil || id < 1 {
+					return nil, invalidBody(map[string]any{"path": "id", "message": "必须提供正整数 id"})
+				}
+				prompt, err := a.getPrompt(id)
+				if err != nil {
+					return nil, err
+				}
+				if prompt == nil {
+					return nil, notFound()
+				}
+				values := map[string]any{}
+				if raw, ok := args["values"].(map[string]any); ok {
+					values = raw
+				}
+				user, missingUser := renderVariables(prompt.UserPrompt, values)
+				system, missingSystem := renderVariables(prompt.SystemPrompt, values)
+				missing := append([]string{}, missingUser...)
+				seen := map[string]bool{}
+				for _, m := range missingUser {
+					seen[m] = true
+				}
+				for _, m := range missingSystem {
+					if !seen[m] {
+						missing = append(missing, m)
+					}
+				}
+				_ = a.recordUsage(id, p)
+				return map[string]any{"user_prompt": user, "system_prompt": system, "missing": missing}, nil
+			},
+		},
+		{
+			Name: "prompt_versions", Title: "列出版本历史", Group: "提示词", Scope: "read",
+			Description: "列出一个提示词的版本摘要（version_no / created_at / title），升序。",
+			InputSchema: schemaObj(map[string]any{"id": propInt("prompt id")}, "id"),
+			Handler: func(p Principal, args map[string]any) (any, error) {
+				id, _, err := argInt(args, "id")
+				if err != nil || id < 1 {
+					return nil, invalidBody(map[string]any{"path": "id", "message": "必须提供正整数 id"})
+				}
+				items, err := a.listVersions(id)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"items": items}, nil
+			},
+		},
+		{
+			Name: "prompt_version_diff", Title: "版本差异", Group: "提示词", Scope: "read",
+			Description: "对比提示词两个版本的 unified diff（如 from=1,to=2）。",
+			InputSchema: schemaObj(map[string]any{
+				"id": propInt("prompt id"), "from": propInt("起始版本号"), "to": propInt("目标版本号"),
+			}, "id", "from", "to"),
+			Handler: func(p Principal, args map[string]any) (any, error) {
+				id, _, err := argInt(args, "id")
+				if err != nil || id < 1 {
+					return nil, invalidBody(map[string]any{"path": "id", "message": "必须提供正整数 id"})
+				}
+				from, _, err := argInt(args, "from")
+				if err != nil || from < 1 {
+					return nil, invalidBody(map[string]any{"path": "from", "message": "必须提供正整数版本号"})
+				}
+				to, _, err := argInt(args, "to")
+				if err != nil || to < 1 {
+					return nil, invalidBody(map[string]any{"path": "to", "message": "必须提供正整数版本号"})
+				}
+				diff, err := a.diffVersions(id, int(from), int(to))
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"diff": diff}, nil
+			},
+		},
+		{
+			Name: "prompt_create", Title: "新建提示词", Group: "提示词", Scope: "write",
+			Description: "新建提示词（标题、用户提示词、系统提示词、备注、文件夹、标签、收藏），自动生成首版。",
+			InputSchema: schemaObj(map[string]any{
+				"title": propString("标题"), "user_prompt": propString("用户提示词"),
+				"system_prompt": propString("系统提示词"), "notes": propString("备注"),
+				"folder_id": propNullable([]string{"integer", "null"}, "文件夹 id 或 null"),
+				"tags":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"favorite":  propBool("是否收藏"),
+			}),
+			Handler: func(p Principal, args map[string]any) (any, error) {
+				in, err := promptInputFromArgs(args, true)
+				if err != nil {
+					return nil, err
+				}
+				return a.createPrompt(in)
+			},
+		},
+		{
+			Name: "prompt_update", Title: "更新提示词", Group: "提示词", Scope: "write",
+			Description: "按字段更新提示词（只提交需要改的字段），每次更新自动生成新版本。",
+			InputSchema: schemaObj(map[string]any{
+				"id": propInt("prompt id"), "title": propString("标题"), "user_prompt": propString("用户提示词"),
+				"system_prompt": propString("系统提示词"), "notes": propString("备注"),
+				"folder_id": propNullable([]string{"integer", "null"}, "文件夹 id 或 null"),
+				"tags":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"favorite":  propBool("是否收藏"),
+			}, "id"),
+			Handler: func(p Principal, args map[string]any) (any, error) {
+				id, _, err := argInt(args, "id")
+				if err != nil || id < 1 {
+					return nil, invalidBody(map[string]any{"path": "id", "message": "必须提供正整数 id"})
+				}
+				in, err := promptInputFromArgs(args, false)
+				if err != nil {
+					return nil, err
+				}
+				return a.updatePrompt(id, in)
+			},
+		},
+		{
+			Name: "prompt_delete", Title: "删除提示词", Group: "提示词", Scope: "write", Destructive: true,
+			Description: "删除一个提示词及其版本历史、标签关联（不可恢复）。",
+			InputSchema: schemaObj(map[string]any{"id": propInt("prompt id")}, "id"),
+			Handler: func(p Principal, args map[string]any) (any, error) {
+				id, _, err := argInt(args, "id")
+				if err != nil || id < 1 {
+					return nil, invalidBody(map[string]any{"path": "id", "message": "必须提供正整数 id"})
+				}
+				if err := a.deletePrompt(id); err != nil {
+					return nil, err
+				}
+				return map[string]any{"deleted": id}, nil
+			},
+		},
+		{
+			Name: "prompt_bulk", Title: "批量操作提示词", Group: "提示词", Scope: "write", Destructive: true,
+			Description: "批量收藏、移动或删除提示词；action=delete 时不可恢复。",
+			InputSchema: schemaObj(map[string]any{
+				"action":    map[string]any{"type": "string", "enum": []string{"favorite", "move", "delete"}},
+				"ids":       map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+				"folder_id": propNullable([]string{"integer", "null"}, "仅 move 使用：目标文件夹 id 或 null"),
+			}, "action", "ids"),
+			Handler: func(p Principal, args map[string]any) (any, error) {
+				action, _, err := argString(args, "action")
+				if err != nil {
+					return nil, err
+				}
+				ids, _, err := argIntSlice(args, "ids")
+				if err != nil {
+					return nil, err
+				}
+				_, folderSet := args["folder_id"]
+				var folderID *int64
+				if folderSet && args["folder_id"] != nil {
+					id, _, err := argInt(args, "folder_id")
+					if err != nil {
+						return nil, err
+					}
+					folderID = &id
+				}
+				return a.bulkPrompts(action, ids, folderSet, folderID)
+			},
+		},
+		{
+			Name: "prompt_reorder", Title: "调整提示词顺序", Group: "提示词", Scope: "write",
+			Description: "按给定 id 顺序保存提示词的自定义排序。",
+			InputSchema: schemaObj(map[string]any{
+				"ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+			}, "ids"),
+			Handler: func(p Principal, args map[string]any) (any, error) {
+				ids, _, err := argIntSlice(args, "ids")
+				if err != nil {
+					return nil, err
+				}
+				if err := a.reorderPrompts(ids); err != nil {
+					return nil, err
+				}
+				return map[string]any{"ok": true}, nil
+			},
+		},
+		{
+			Name: "prompt_version_rollback", Title: "回滚提示词版本", Group: "提示词", Scope: "write", Destructive: true,
+			Description: "将提示词内容回滚到指定版本，并生成一个新版本记录。",
+			InputSchema: schemaObj(map[string]any{"id": propInt("prompt id"), "version_no": propInt("目标版本号")}, "id", "version_no"),
+			Handler: func(p Principal, args map[string]any) (any, error) {
+				id, _, err := argInt(args, "id")
+				if err != nil || id < 1 {
+					return nil, invalidBody(map[string]any{"path": "id", "message": "必须提供正整数 id"})
+				}
+				v, _, err := argInt(args, "version_no")
+				if err != nil || v < 1 {
+					return nil, invalidBody(map[string]any{"path": "version_no", "message": "必须提供正整数版本号"})
+				}
+				return a.rollbackToVersion(id, int(v))
+			},
+		},
+		{
+			Name: "folder_list", Title: "列出文件夹", Group: "文件夹", Scope: "read",
+			Description: "列出全部文件夹（含 parent_id 与 sort_order）。",
+			InputSchema: schemaObj(map[string]any{}),
+			Handler: func(p Principal, args map[string]any) (any, error) {
+				items, err := a.listFolders()
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"items": items}, nil
+			},
+		},
+		{
+			Name: "folder_create", Title: "新建文件夹", Group: "文件夹", Scope: "write",
+			Description: "新建文件夹，可指定父文件夹 id。",
+			InputSchema: schemaObj(map[string]any{
+				"name":       propString("文件夹名称"),
+				"parent_id":  propNullable([]string{"integer", "null"}, "父文件夹 id 或 null"),
+				"sort_order": propInt("排序位"),
+			}, "name"),
+			Handler: func(p Principal, args map[string]any) (any, error) {
+				name, _, _ := argString(args, "name")
+				in := FolderInput{NameSet: true, Name: name}
+				if args["parent_id"] != nil {
+					id, _, err := argInt(args, "parent_id")
+					if err != nil {
+						return nil, err
+					}
+					in.ParentIDSet = true
+					in.ParentID = &id
+				}
+				if n, ok, err := argInt(args, "sort_order"); err != nil {
+					return nil, err
+				} else if ok {
+					in.SortOrderSet = true
+					in.SortOrder = int(n)
+				}
+				return a.createFolder(in)
+			},
+		},
+		{
+			Name: "folder_update", Title: "更新文件夹", Group: "文件夹", Scope: "write",
+			Description: "重命名文件夹、调整父文件夹或排序位。",
+			InputSchema: schemaObj(map[string]any{
+				"id": propInt("文件夹 id"), "name": propString("新名称"),
+				"parent_id":  propNullable([]string{"integer", "null"}, "新父文件夹 id 或 null"),
+				"sort_order": propInt("排序位"),
+			}, "id"),
+			Handler: func(p Principal, args map[string]any) (any, error) {
+				id, _, err := argInt(args, "id")
+				if err != nil || id < 1 {
+					return nil, invalidBody(map[string]any{"path": "id", "message": "必须提供正整数 id"})
+				}
+				var in FolderInput
+				if name, ok, err := argString(args, "name"); err != nil {
+					return nil, err
+				} else if ok {
+					in.NameSet = true
+					in.Name = name
+				}
+				if _, ok := args["parent_id"]; ok {
+					in.ParentIDSet = true
+					if args["parent_id"] != nil {
+						pid, _, err := argInt(args, "parent_id")
+						if err != nil {
+							return nil, err
+						}
+						in.ParentID = &pid
+					}
+				}
+				if n, ok, err := argInt(args, "sort_order"); err != nil {
+					return nil, err
+				} else if ok {
+					in.SortOrderSet = true
+					in.SortOrder = int(n)
+				}
+				return a.updateFolder(id, in)
+			},
+		},
+		{
+			Name: "folder_delete", Title: "删除文件夹", Group: "文件夹", Scope: "write", Destructive: true,
+			Description: "删除空文件夹；有子文件夹或仍有提示词时会被拒绝。",
+			InputSchema: schemaObj(map[string]any{"id": propInt("文件夹 id")}, "id"),
+			Handler: func(p Principal, args map[string]any) (any, error) {
+				id, _, err := argInt(args, "id")
+				if err != nil || id < 1 {
+					return nil, invalidBody(map[string]any{"path": "id", "message": "必须提供正整数 id"})
+				}
+				if err := a.deleteFolder(id); err != nil {
+					return nil, err
+				}
+				return map[string]any{"deleted": id}, nil
+			},
+		},
+		{
+			Name: "folder_reorder", Title: "调整文件夹顺序", Group: "文件夹", Scope: "write",
+			Description: "对同一父级下的文件夹重新排序。",
+			InputSchema: schemaObj(map[string]any{
+				"parent_id": propNullable([]string{"integer", "null"}, "父文件夹 id 或 null"),
+				"ids":       map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+			}, "parent_id", "ids"),
+			Handler: func(p Principal, args map[string]any) (any, error) {
+				var parentID *int64
+				if args["parent_id"] != nil {
+					id, _, err := argInt(args, "parent_id")
+					if err != nil {
+						return nil, err
+					}
+					parentID = &id
+				}
+				ids, _, err := argIntSlice(args, "ids")
+				if err != nil {
+					return nil, err
+				}
+				if err := a.reorderFolders(parentID, ids); err != nil {
+					return nil, err
+				}
+				return map[string]any{"ok": true}, nil
+			},
+		},
+		{
+			Name: "tag_list", Title: "列出标签", Group: "标签", Scope: "read",
+			Description: "列出全部标签及各自关联的提示词数量。",
+			InputSchema: schemaObj(map[string]any{}),
+			Handler: func(p Principal, args map[string]any) (any, error) {
+				items, err := a.listTags()
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"items": items}, nil
+			},
+		},
+		{
+			Name: "tag_create", Title: "新建标签", Group: "标签", Scope: "write",
+			Description: "创建一个新标签。",
+			InputSchema: schemaObj(map[string]any{"name": propString("标签名称")}, "name"),
+			Handler: func(p Principal, args map[string]any) (any, error) {
+				name, _, _ := argString(args, "name")
+				return a.createTag(name)
+			},
+		},
+		{
+			Name: "tag_rename", Title: "重命名标签", Group: "标签", Scope: "write",
+			Description: "重命名标签；若目标名称已存在则合并两个标签。",
+			InputSchema: schemaObj(map[string]any{"id": propInt("标签 id"), "name": propString("新名称")}, "id", "name"),
+			Handler: func(p Principal, args map[string]any) (any, error) {
+				id, _, err := argInt(args, "id")
+				if err != nil || id < 1 {
+					return nil, invalidBody(map[string]any{"path": "id", "message": "必须提供正整数 id"})
+				}
+				name, _, _ := argString(args, "name")
+				return a.renameTag(id, name)
+			},
+		},
+		{
+			Name: "tag_delete", Title: "删除标签", Group: "标签", Scope: "write", Destructive: true,
+			Description: "删除标签并移除它与提示词的关联。",
+			InputSchema: schemaObj(map[string]any{"id": propInt("标签 id")}, "id"),
+			Handler: func(p Principal, args map[string]any) (any, error) {
+				id, _, err := argInt(args, "id")
+				if err != nil || id < 1 {
+					return nil, invalidBody(map[string]any{"path": "id", "message": "必须提供正整数 id"})
+				}
+				if err := a.deleteTag(id); err != nil {
+					return nil, err
+				}
+				return map[string]any{"deleted": id}, nil
+			},
+		},
+		{
+			Name: "usage_summary", Title: "取用统计", Group: "统计", Scope: "read",
+			Description: "汇总最近 N 天的取用次数（按通道与最常取用的提示词）。",
+			InputSchema: schemaObj(map[string]any{"days": propInt("统计窗口天数，默认 30")}),
+			Handler: func(p Principal, args map[string]any) (any, error) {
+				days64, _, err := argInt(args, "days")
+				if err != nil {
+					return nil, err
+				}
+				days := int(days64)
+				if days <= 0 {
+					days = 30
+				}
+				if days > 3650 {
+					days = 3650
+				}
+				return a.usageSummary(days)
+			},
+		},
+	}
+}
+
+func (a *App) findTool(name string) *Tool {
+	for _, t := range a.tools() {
+		if t.Name == name {
+			return &t
+		}
+	}
+	return nil
+}
+
+func (a *App) callTool(p Principal, name string, args map[string]any) (any, error) {
+	tool := a.findTool(name)
+	if tool == nil {
+		return nil, apiErr(404, "tool_not_found", "未知的 MCP 工具："+name)
+	}
+	if tool.Scope == "write" && p.Kind == "token" && p.Scope != "write" {
+		return nil, &AppError{Status: 403, Code: "insufficient_scope", Message: "该令牌是只读（read），不能调用写操作工具；请使用读写（write）令牌。"}
+	}
+	if args == nil {
+		args = map[string]any{}
+	}
+	return tool.Handler(p, args)
+}
+
+func (a *App) mcpToolDefinition(t Tool) map[string]any {
+	return map[string]any{
+		"name":        t.Name,
+		"title":       t.Title,
+		"description": t.Description,
+		"inputSchema": t.InputSchema,
+		"annotations": map[string]any{
+			"readOnlyHint":    t.Scope == "read",
+			"destructiveHint": t.Destructive,
+		},
+	}
+}
+
+// handleMCPHTTP implements stateless Streamable HTTP MCP at POST /mcp (Bearer-only).
+func (a *App) handleMCPHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		_, _ = w.Write([]byte(`{"error":"method_not_allowed","message":"MCP 端点是**无状态**的：用 POST /mcp 发送 JSON-RPC（不要建立会话）。"}`))
+		return
+	}
+	authHeader := r.Header.Get("Authorization")
+	plain := bearerPlaintext(authHeader)
+	if plain == "" {
+		writeJSONStatus(w, 401, map[string]any{"error": "unauthorized"})
+		return
+	}
+	tokenID, _, scope, ok := a.resolveAPIToken(plain)
+	if !ok {
+		writeJSONStatus(w, 401, map[string]any{"error": "unauthorized"})
+		return
+	}
+	principal := Principal{Kind: "token", Username: "admin", Channel: "mcp", TokenID: &tokenID, Scope: scope}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 4*1024*1024))
+	if err != nil {
+		writeJSONStatus(w, 400, map[string]any{"jsonrpc": "2.0", "id": nil, "error": map[string]any{"code": -32700, "message": "无法读取请求体"}})
+		return
+	}
+	var req struct {
+		JSONRPC string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Method  string          `json:"method"`
+		Params  json.RawMessage `json:"params"`
+	}
+	if err := json.Unmarshal(raw, &req); err != nil {
+		writeJSONStatus(w, 200, map[string]any{"jsonrpc": "2.0", "id": nil, "error": map[string]any{"code": -32700, "message": "请求不是合法 JSON"}})
+		return
+	}
+	if strings.HasPrefix(req.Method, "notifications/") || len(req.ID) == 0 || string(req.ID) == "null" {
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	reply := func(result any) {
+		writeJSONStatus(w, 200, map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(req.ID), "result": result})
+	}
+	fail := func(code int, message string) {
+		writeJSONStatus(w, 200, map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(req.ID), "error": map[string]any{"code": code, "message": message}})
+	}
+	switch req.Method {
+	case "initialize":
+		protocolVersion := "2025-03-26"
+		var params struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		}
+		if len(req.Params) > 0 && json.Unmarshal(req.Params, &params) == nil && params.ProtocolVersion != "" {
+			protocolVersion = params.ProtocolVersion
+		}
+		reply(map[string]any{
+			"protocolVersion": protocolVersion,
+			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
+			"serverInfo":      map[string]any{"name": "promptmanager", "version": a.cfg.Version},
+		})
+	case "ping":
+		reply(map[string]any{})
+	case "tools/list":
+		tools := a.tools()
+		defs := make([]map[string]any, 0, len(tools))
+		for _, t := range tools {
+			defs = append(defs, a.mcpToolDefinition(t))
+		}
+		reply(map[string]any{"tools": defs})
+	case "tools/call":
+		var params struct {
+			Name      string         `json:"name"`
+			Arguments map[string]any `json:"arguments"`
+		}
+		if err := json.Unmarshal(req.Params, &params); err != nil {
+			fail(-32602, "params 格式不正确")
+			return
+		}
+		result, err := a.callTool(principal, params.Name, params.Arguments)
+		if err != nil {
+			appErr := asAppError(err)
+			text := err.Error()
+			if appErr != nil {
+				text = appErr.Code
+				if appErr.Message != "" {
+					text = appErr.Code + ": " + appErr.Message
+				}
+			}
+			reply(map[string]any{"content": []map[string]any{{"type": "text", "text": text}}, "isError": true})
+			return
+		}
+		if s, ok := result.(string); ok {
+			reply(map[string]any{"content": []map[string]any{{"type": "text", "text": s}}})
+			return
+		}
+		pretty, _ := json.MarshalIndent(result, "", "  ")
+		reply(map[string]any{"content": []map[string]any{{"type": "text", "text": string(pretty)}}})
+	default:
+		fail(-32601, "Method not found: "+req.Method)
+	}
+}
+
+func bearerPlaintext(header string) string {
+	if header == "" {
+		return ""
+	}
+	parts := strings.Fields(header)
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+		return ""
+	}
+	return strings.TrimSpace(parts[1])
+}
+
+func writeJSONStatus(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+// runMCPStdio bridges newline-delimited JSON-RPC on stdio to this server's /mcp endpoint.
+// stdout is reserved for JSON-RPC; diagnostics go to stderr.
+func runMCPStdio() error {
+	base := strings.TrimRight(strings.TrimSpace(os.Getenv("PM_API_URL")), "/")
+	if base == "" {
+		port := strings.TrimSpace(os.Getenv("PORT"))
+		if port == "" {
+			port = "8767"
+		}
+		base = "http://127.0.0.1:" + port
+	}
+	token := strings.TrimSpace(os.Getenv("PM_API_TOKEN"))
+	fmt.Fprintf(os.Stderr, "promptmanager MCP server (stdio) — API=%s｜token=%s\n", base, map[bool]string{true: "已设置", false: "未设置（工具调用会返回明确错误）"}[token != ""])
+	scanner := bufio.NewScanner(os.Stdin)
+	scanner.Buffer(make([]byte, 0, 1024*1024), 8*1024*1024)
+	client := &http.Client{}
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		req, err := http.NewRequest(http.MethodPost, base+"/mcp", bytes.NewReader(line))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "MCP 请求构造失败: %v\n", err)
+			continue
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("X-PM-Channel", "mcp")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "MCP HTTP 调用失败: %v\n", err)
+			continue
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if len(body) > 0 {
+			// echo the JSON-RPC response (one line per response)
+			trimmed := strings.TrimSpace(string(body))
+			fmt.Fprintln(os.Stdout, trimmed)
+		}
+	}
+	return scanner.Err()
+}

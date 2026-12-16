@@ -1,5 +1,5 @@
 [Unit]
-Description=promptmanager — 轻量 Prompt 管理器（Node + Fastify + SQLite，单进程单端口）
+Description=promptmanager — 轻量 Prompt 管理器（Go 单二进制 + SQLite，单进程单端口）
 Documentation=file:/opt/promptmanager/README.md
 After=network-online.target
 Wants=network-online.target
@@ -15,7 +15,7 @@ WorkingDirectory=/opt/promptmanager
 EnvironmentFile=/etc/promptmanager/promptmanager.env
 
 # 只以 HTTP 提供前端与 API（FR-12：同一个进程、同一个端口）
-ExecStart=/usr/bin/node /opt/promptmanager/dist/server/index.js
+ExecStart=/opt/promptmanager/promptmanager serve
 Restart=always
 RestartSec=3
 TimeoutStopSec=20

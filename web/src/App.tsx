@@ -2,6 +2,7 @@ import { App as AntdApp, ConfigProvider, Flex, Spin, Typography, theme } from 'a
 import zhCN from 'antd/locale/zh_CN';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './api';
+import AdminView from './components/AdminView';
 import LoginPage from './components/LoginPage';
 import Workspace from './components/Workspace';
 import './styles/app.css';
@@ -17,22 +18,37 @@ import {
 } from './theme-mode';
 import { usePrefersDark } from './use-prefers-dark';
 
+type AppRoute = 'workspace' | 'admin';
+
+function routeFromLocation(): AppRoute {
+  return window.location.pathname === '/admin' || window.location.pathname.startsWith('/admin/')
+    ? 'admin'
+    : 'workspace';
+}
+
 /**
- * 应用外壳（FR-40 / D-19 / FR-44）：
- * - 令牌来自 `theme.ts`（方向 A｜dark-saas）+ zh_CN；
- * - **明暗三态**（亮 / 暗 / 跟随系统）由顶栏的图标按钮循环，默认跟随系统，选择写 localStorage（AC-42）。
- * 全部 UI 来自 antd 组件库；自定义 CSS 只有 `styles/app.css` 里那几处 antd 表达不了的地方。
+ * 应用外壳：登录态 + 主题（亮 / 暗 / 跟随系统）+ 两级页面：
+ * - `/` 主工作区（分栏 / 表格 / 卡片、编辑器、详情）；
+ * - `/admin` 独立管理后台（左侧菜单：概览 / AI 助手 / 模型配置 / MCP 接入 / API 令牌 / 使用统计 / 数据与同步 / 系统信息）。
  */
 export default function App() {
   const prefersDark = usePrefersDark();
-  // 默认（无记忆 / 清空 localStorage）= 跟随系统（AC-42 ①）
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => readThemeMode(window.localStorage));
   const [username, setUsername] = useState<string | null>(null);
   const [booting, setBooting] = useState(true);
+  const [route, setRoute] = useState<AppRoute>(() => routeFromLocation());
 
-  // v17 起取消「使用 / 管理」双模式 → 清掉旧键（FR-43；一次性，写在 UI 之前）
   useEffect(() => {
     cleanupLegacyKeys(window.localStorage);
+    const onPop = (): void => setRoute(routeFromLocation());
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  const navigate = useCallback((next: AppRoute): void => {
+    const target = next === 'admin' ? '/admin' : '/';
+    if (window.location.pathname !== target) window.history.pushState(null, '', target);
+    setRoute(next);
   }, []);
 
   const cycleTheme = useCallback((): void => {
@@ -62,6 +78,12 @@ export default function App() {
     };
   }, []);
 
+  const signedOut = useCallback((): void => {
+    setUsername(null);
+    if (window.location.pathname !== '/') window.history.replaceState(null, '', '/');
+    setRoute('workspace');
+  }, []);
+
   return (
     <ConfigProvider locale={zhCN} theme={buildTheme(resolvedDark)}>
       <AntdApp>
@@ -74,20 +96,32 @@ export default function App() {
             </Typography.Text>
           </Flex>
         ) : username === null ? (
-          <LoginPage onSuccess={(name) => setUsername(name)} />
+          <LoginPage
+            onSuccess={(name) => {
+              setUsername(name);
+              setRoute(routeFromLocation());
+            }}
+          />
+        ) : route === 'admin' ? (
+          <AdminView
+            themeMode={themeMode}
+            onCycleTheme={cycleTheme}
+            onSignedOut={signedOut}
+            onBack={() => navigate('workspace')}
+          />
         ) : (
-          <Workspace themeMode={themeMode} onCycleTheme={cycleTheme} onSignedOut={() => setUsername(null)} />
+          <Workspace
+            themeMode={themeMode}
+            onCycleTheme={cycleTheme}
+            onSignedOut={signedOut}
+            onOpenAdmin={() => navigate('admin')}
+          />
         )}
       </AntdApp>
     </ConfigProvider>
   );
 }
 
-/**
- * 把 antd 的 token 落到 `<body>` 与 CSS 变量上（Drawer/Modal 走 portal，拿不到 Layout 的内联样式；
- * `styles/app.css` 里那几处也需要 `--pm-*`）。只消费组件库 token，不写死色值。
- * 同时把主题模式写成 `<html>` 的 `colorScheme`（AC-42 的观测点：system = 空串）。
- */
 function ThemeBridge({ prefersDark, mode }: { prefersDark: boolean; mode: ThemeMode }) {
   const { token } = theme.useToken();
 
@@ -98,7 +132,6 @@ function ThemeBridge({ prefersDark, mode }: { prefersDark: boolean; mode: ThemeM
     }
     root.dataset['pmTheme'] = prefersDark ? 'dark' : 'light';
     root.dataset['pmThemeMode'] = mode;
-    // system → 空串 = 移除内联 colorScheme，交回系统（AC-42 ①）
     root.style.colorScheme = colorSchemeFor(mode);
     document.body.style.margin = '0';
     document.body.style.fontFamily = token.fontFamily;

@@ -35,3 +35,7 @@ venv/
 .DS_Store
 .idea/
 .vscode/
+
+# Go 前端内嵌目录：由 npm run build:web 生成，仅保留占位文件
+internal/webdist/files/*
+!internal/webdist/files/.keep

@@ -178,3 +178,49 @@ export interface SyncPullResult {
   snapshot: string | null;
   snapshot_kept: number;
 }
+
+// ───────────────────────── Go 重构新增：MCP 清单 / 大模型配置与对话 ─────────────────────────
+
+export interface MCPToolInfo {
+  name: string;
+  title: string;
+  description: string;
+  group: string;
+  scope: 'read' | 'write';
+  destructive: boolean;
+  input_schema: Record<string, unknown>;
+}
+
+export interface MCPInventory {
+  endpoint: string;
+  auth: string;
+  transports: Array<Record<string, unknown>>;
+  tools: MCPToolInfo[];
+  counts: { total: number; read: number; write: number; destructive: number };
+}
+
+export interface LLMConfigView {
+  configured: boolean;
+  base_url: string;
+  model: string;
+  api_key_set: boolean;
+  api_key_tail: string | null;
+  temperature: number;
+}
+
+export interface LLMConversation {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LLMMessage {
+  id?: number;
+  role: 'user' | 'assistant' | 'tool' | 'system';
+  content: string;
+  tool_calls?: unknown;
+  tool_call_id?: string;
+  name?: string;
+  created_at?: string;
+}

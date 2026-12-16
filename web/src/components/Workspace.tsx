@@ -6,16 +6,7 @@ import { api, ApiError, describeError } from '../api';
 import { defaultViewMode, formatListDateTime, orderPrompts } from '../pure';
 import type { Folder, Prompt, PromptListFilters, PromptListResponse, Tag } from '../types';
 import type { ThemeMode } from '../theme-mode';
-import {
-  LazyAboutModal,
-  LazyImportExportModal,
-  LazyPasswordModal,
-  LazyPromptEditor,
-  LazySyncModal,
-  LazyTokenDrawer,
-  LazyUsageDrawer,
-  LazyVarsDialog,
-} from '../lazy';
+import { LazyChatPanel, LazyPromptEditor, LazyVarsDialog } from '../lazy';
 import AppHeader from './AppHeader';
 import LazyFallback from './LazyFallback';
 import PromptDetail, { type PromptMetaPatch } from './PromptDetail';
@@ -27,6 +18,8 @@ interface WorkspaceProps {
   themeMode: ThemeMode;
   onCycleTheme: () => void;
   onSignedOut: () => void;
+  /** 打开独立管理后台（`/admin`） */
+  onOpenAdmin: () => void;
 }
 
 const PAGE_SIZE = 20;
@@ -79,7 +72,7 @@ function writePref(key: string, value: string): void {
  * `⋯更多` 只放 使用统计 → API 令牌 → 导入 / 导出 → 关于（testid 仍是 `pm-settings`）→ 已登录信息 → 登出。
  * 编辑器为三栏常驻（左列表 / 中表单 / 右预览·变量·版本，FR-56 顺序）；全屏由 `editorFullscreen` 控制（FR-62）。
  */
-export default function Workspace({ themeMode, onCycleTheme, onSignedOut }: WorkspaceProps) {
+export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpenAdmin }: WorkspaceProps) {
   const { message } = AntdApp.useApp();
   const { token } = theme.useToken();
   const screens = Grid.useBreakpoint();
@@ -128,14 +121,8 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut }: Work
   /** FR-62：编辑器全屏（状态放在这里，Esc 与外壳隐藏才能统一处理） */
   const [editorFullscreen, setEditorFullscreen] = useState(false);
   const [siderOpen, setSiderOpen] = useState(false);
-  const [usageOpen, setUsageOpen] = useState(false);
-  const [tokensOpen, setTokensOpen] = useState(false);
-  const [importExportOpen, setImportExportOpen] = useState(false);
-  /** FR-125：远程数据同步弹窗（阶段 59） */
-  const [syncOpen, setSyncOpen] = useState(false);
-  const [aboutOpen, setAboutOpen] = useState(false);
-  /** FR-67：修改密码弹窗 */
-  const [passwordOpen, setPasswordOpen] = useState(false);
+  /** AI 助手对话抽屉 */
+  const [aiOpen, setAiOpen] = useState(false);
 
   const handleUnauthorized = useCallback((): void => {
     message.warning('会话已失效，请重新登录');
@@ -550,8 +537,7 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut }: Work
     })();
   }, [onSignedOut]);
 
-  const overlayOpen =
-    copier.varsPrompt !== null || aboutOpen || importExportOpen || syncOpen || usageOpen || tokensOpen;
+  const overlayOpen = copier.varsPrompt !== null || aiOpen;
 
   // 快捷键（FR-41c）：/ 聚焦搜索 · Ctrl/Cmd+K 聚焦 · Esc 关详情/关闭编辑器 · ↑↓ 选择 · Enter 复制
   useEffect(() => {
@@ -726,12 +712,8 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut }: Work
         showFilters={isMobile || isNarrow}
         onOpenFilters={() => setSiderOpen(true)}
         onCreate={createPrompt}
-        onOpenUsage={() => setUsageOpen(true)}
-        onOpenTokens={() => setTokensOpen(true)}
-        onOpenImportExport={() => setImportExportOpen(true)}
-        onOpenSync={() => setSyncOpen(true)}
-        onOpenSettings={() => setAboutOpen(true)}
-        onOpenPassword={() => setPasswordOpen(true)}
+        onOpenAdmin={onOpenAdmin}
+        onOpenAI={() => setAiOpen(true)}
         onLogout={logout}
         onGoHome={goHome}
       />
@@ -832,44 +814,29 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut }: Work
       </Drawer>
 
 
-      {/* 重组件按需挂载 + Suspense 兜底（FR-61）：关闭即卸载，绝不在首屏触发 import */}
-      {importExportOpen && (
-        <Suspense fallback={null}>
-          <LazyImportExportModal open onClose={() => setImportExportOpen(false)} onImported={refresh} />
-        </Suspense>
-      )}
-      {syncOpen && (
-        <Suspense fallback={null}>
-          {/* FR-125：远程数据同步（阶段 59）—— 每次出网都由弹窗里的按钮触发，无定时器 */}
-          <LazySyncModal open onClose={() => setSyncOpen(false)} onPulled={refresh} />
-        </Suspense>
-      )}
-      {usageOpen && (
-        <Suspense fallback={null}>
-          <LazyUsageDrawer open onClose={() => setUsageOpen(false)} onUnauthorized={handleUnauthorized} />
-        </Suspense>
-      )}
-      {tokensOpen && (
-        <Suspense fallback={null}>
-          {/* FR-106：移动端抽屉被夹到视口宽 ⇒ 把 isMobile 传进去，让它把创建表单改成竖排并让表格可横滚 */}
-          <LazyTokenDrawer
-            open
-            onClose={() => setTokensOpen(false)}
-            onUnauthorized={handleUnauthorized}
-            isMobile={isMobile}
-          />
-        </Suspense>
-      )}
-      {aboutOpen && (
-        <Suspense fallback={null}>
-          <LazyAboutModal open onClose={() => setAboutOpen(false)} />
-        </Suspense>
-      )}
-      {passwordOpen && (
-        <Suspense fallback={null}>
-          <LazyPasswordModal open onClose={() => setPasswordOpen(false)} />
-        </Suspense>
-      )}
+      {/* AI 助手对话抽屉（需先在管理后台配置模型） */}
+      <Drawer
+        open={aiOpen}
+        onClose={() => setAiOpen(false)}
+        placement="right"
+        width={isMobile ? '100%' : 560}
+        title="AI 助手"
+        destroyOnHidden
+        styles={{ body: { padding: 12 } }}
+      >
+        {aiOpen && (
+          <Suspense fallback={<LazyFallback label="正在加载 AI 助手…" />}>
+            <LazyChatPanel
+              onUnauthorized={handleUnauthorized}
+              onOpenModelConfig={() => {
+                setAiOpen(false);
+                onOpenAdmin();
+              }}
+              height={isMobile ? 'calc(100vh - 220px)' : 560}
+            />
+          </Suspense>
+        )}
+      </Drawer>
       <PromptDetail
         prompt={detail}
         isMobile={isMobile}

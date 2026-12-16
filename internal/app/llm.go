@@ -1,0 +1,772 @@
+package app
+
+import (
+	"bufio"
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+type llmConfigRecord struct {
+	BaseURL     string
+	Model       string
+	APIKeyEnc   string
+	Temperature float64
+}
+
+type LLMConfigView struct {
+	Configured  bool    `json:"configured"`
+	BaseURL     string  `json:"base_url"`
+	Model       string  `json:"model"`
+	APIKeySet   bool    `json:"api_key_set"`
+	APIKeyTail  *string `json:"api_key_tail"`
+	Temperature float64 `json:"temperature"`
+}
+
+type llmToolCall struct {
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
+
+type llmMessage struct {
+	ID         int64         `json:"id,omitempty"`
+	Role       string        `json:"role"`
+	Content    string        `json:"content"`
+	ToolCalls  []llmToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string        `json:"tool_call_id,omitempty"`
+	Name       string        `json:"name,omitempty"`
+	CreatedAt  string        `json:"created_at,omitempty"`
+}
+
+type llmConversation struct {
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+type llmPendingAction struct {
+	ID           string
+	Conversation string
+	ToolName     string
+	Arguments    string
+	ToolCallID   string
+	Status       string
+}
+
+func (a *App) getLLMConfig() (*llmConfigRecord, error) {
+	var rec llmConfigRecord
+	err := a.db.QueryRow(`SELECT base_url, model, api_key_enc, temperature FROM llm_config WHERE id = 1`).
+		Scan(&rec.BaseURL, &rec.Model, &rec.APIKeyEnc, &rec.Temperature)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &rec, nil
+}
+
+func normalizeLLMBaseURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", invalidBody(map[string]any{"path": "base_url", "message": "Base URL 不能为空"})
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", invalidBody(map[string]any{"path": "base_url", "message": "Base URL 必须是 http(s):// 开头的地址"})
+	}
+	return strings.TrimRight(raw, "/"), nil
+}
+
+func (a *App) llmConfigView() (LLMConfigView, error) {
+	rec, err := a.getLLMConfig()
+	if err != nil {
+		return LLMConfigView{}, err
+	}
+	if rec == nil {
+		return LLMConfigView{Configured: false}, nil
+	}
+	view := LLMConfigView{Configured: true, BaseURL: rec.BaseURL, Model: rec.Model, APIKeySet: rec.APIKeyEnc != "", Temperature: rec.Temperature}
+	if plain, err := a.decryptToken(rec.APIKeyEnc); err == nil && len(plain) >= 4 {
+		tail := plain[len(plain)-4:]
+		view.APIKeyTail = &tail
+	}
+	return view, nil
+}
+
+func (a *App) saveLLMConfig(body map[string]any) (LLMConfigView, error) {
+	existing, err := a.getLLMConfig()
+	if err != nil {
+		return LLMConfigView{}, err
+	}
+	base := ""
+	if existing != nil {
+		base = existing.BaseURL
+	}
+	if v, ok := body["base_url"].(string); ok {
+		base = v
+	}
+	base, err = normalizeLLMBaseURL(base)
+	if err != nil {
+		return LLMConfigView{}, err
+	}
+	model := ""
+	if existing != nil {
+		model = existing.Model
+	}
+	if v, ok := body["model"].(string); ok {
+		model = strings.TrimSpace(v)
+	}
+	if model == "" {
+		return LLMConfigView{}, invalidBody(map[string]any{"path": "model", "message": "模型名不能为空"})
+	}
+	temp := 0.2
+	if existing != nil {
+		temp = existing.Temperature
+	}
+	if v, ok := body["temperature"].(float64); ok {
+		if v < 0 || v > 2 {
+			return LLMConfigView{}, invalidBody(map[string]any{"path": "temperature", "message": "temperature 必须在 0 到 2 之间"})
+		}
+		temp = v
+	}
+	keyEnc := ""
+	if existing != nil {
+		keyEnc = existing.APIKeyEnc
+	}
+	if rawKey, ok := body["api_key"].(string); ok && strings.TrimSpace(rawKey) != "" {
+		enc, err := a.encryptToken(strings.TrimSpace(rawKey))
+		if err != nil {
+			return LLMConfigView{}, apiErr(500, "token_enc_key_unavailable", "服务端加密密钥不可用：请确认 <DATA_DIR>/token-enc.key 可读写。")
+		}
+		keyEnc = enc
+	}
+	if keyEnc == "" {
+		return LLMConfigView{}, invalidBody(map[string]any{"path": "api_key", "message": "首次配置必须填写 API Key"})
+	}
+	_, err = a.db.Exec(`INSERT INTO llm_config (id, base_url, model, api_key_enc, temperature, updated_at)
+		VALUES (1, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET base_url=excluded.base_url, model=excluded.model,
+		api_key_enc=excluded.api_key_enc, temperature=excluded.temperature, updated_at=excluded.updated_at`,
+		base, model, keyEnc, temp, nowIso())
+	if err != nil {
+		return LLMConfigView{}, err
+	}
+	return a.llmConfigView()
+}
+
+func llmEndpoint(base string) string {
+	if strings.HasSuffix(base, "/chat/completions") {
+		return base
+	}
+	return strings.TrimRight(base, "/") + "/chat/completions"
+}
+
+func llmHTTPError(status int, body string) string {
+	lower := strings.ToLower(body)
+	switch status {
+	case 401:
+		return "API Key 无效或已过期（401），请检查模型配置。"
+	case 403:
+		return "模型服务拒绝访问（403），请检查 API Key 权限或模型是否可用。"
+	case 404:
+		return "模型服务返回 404：请检查 Base URL 是否正确（通常以 /v1 结尾）以及模型名是否可用。"
+	case 429:
+		if strings.Contains(lower, "quota") {
+			return "模型服务返回 429（额度不足或限流），请稍后再试。"
+		}
+		return "模型服务限流了（429），请稍后再试。"
+	}
+	msg := strings.TrimSpace(body)
+	if len(msg) > 300 {
+		msg = msg[:300]
+	}
+	if msg != "" {
+		return fmt.Sprintf("模型服务返回 %d：%s", status, msg)
+	}
+	return fmt.Sprintf("模型服务返回 %d", status)
+}
+
+func (a *App) testLLM(body map[string]any) (map[string]any, error) {
+	rec, err := a.getLLMConfig()
+	if err != nil {
+		return nil, err
+	}
+	base, model, key, temp := "", "", "", 0.2
+	if rec != nil {
+		base, model, temp = rec.BaseURL, rec.Model, rec.Temperature
+		if plain, err := a.decryptToken(rec.APIKeyEnc); err == nil {
+			key = plain
+		}
+	}
+	if v, ok := body["base_url"].(string); ok && strings.TrimSpace(v) != "" {
+		base = strings.TrimSpace(v)
+	}
+	if v, ok := body["model"].(string); ok && strings.TrimSpace(v) != "" {
+		model = strings.TrimSpace(v)
+	}
+	if v, ok := body["api_key"].(string); ok && strings.TrimSpace(v) != "" {
+		key = strings.TrimSpace(v)
+	}
+	if base == "" || model == "" || key == "" {
+		return map[string]any{"ok": false, "message": "请先填写完整的 Base URL、API Key 与模型名。"}, nil
+	}
+	base, err = normalizeLLMBaseURL(base)
+	if err != nil {
+		return map[string]any{"ok": false, "message": "Base URL 格式不正确。"}, nil
+	}
+	payload := map[string]any{
+		"model":       model,
+		"temperature": temp,
+		"max_tokens":  8,
+		"messages":    []map[string]any{{"role": "user", "content": "ping"}},
+	}
+	raw, _ := json.Marshal(payload)
+	start := time.Now()
+	req, _ := http.NewRequest(http.MethodPost, llmEndpoint(base), bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+key)
+	client := &http.Client{Timeout: 25 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return map[string]any{"ok": false, "message": "无法连接模型服务：" + err.Error()}, nil
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	latency := time.Since(start).Milliseconds()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return map[string]any{"ok": false, "message": llmHTTPError(resp.StatusCode, string(respBody)), "latency_ms": latency}, nil
+	}
+	return map[string]any{"ok": true, "message": "连接成功，模型已响应。", "model": model, "latency_ms": latency}, nil
+}
+
+func (a *App) llmToolsPayload() []map[string]any {
+	tools := a.tools()
+	out := make([]map[string]any, 0, len(tools))
+	for _, t := range tools {
+		out = append(out, map[string]any{
+			"type": "function",
+			"function": map[string]any{
+				"name":        t.Name,
+				"description": t.Description,
+				"parameters":  t.InputSchema,
+			},
+		})
+	}
+	return out
+}
+
+func (a *App) loadLLMMessages(convID string) ([]llmMessage, error) {
+	rows, err := a.db.Query(`SELECT id, role, content, tool_calls, tool_call_id, name, created_at FROM llm_messages WHERE conversation_id = ? ORDER BY id ASC`, convID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []llmMessage
+	for rows.Next() {
+		var m llmMessage
+		var toolCalls, toolCallID, name sql.NullString
+		if err := rows.Scan(&m.ID, &m.Role, &m.Content, &toolCalls, &toolCallID, &name, &m.CreatedAt); err != nil {
+			return nil, err
+		}
+		if toolCalls.Valid && toolCalls.String != "" {
+			_ = json.Unmarshal([]byte(toolCalls.String), &m.ToolCalls)
+		}
+		m.ToolCallID = toolCallID.String
+		m.Name = name.String
+		out = append(out, m)
+	}
+	return out, nil
+}
+
+func (a *App) appendLLMMessage(convID, role, content string, toolCalls []llmToolCall, toolCallID, name string) (int64, error) {
+	now := nowIso()
+	var tc sql.NullString
+	if len(toolCalls) > 0 {
+		raw, _ := json.Marshal(toolCalls)
+		tc = sql.NullString{String: string(raw), Valid: true}
+	}
+	res, err := a.db.Exec(`INSERT INTO llm_messages (conversation_id, role, content, tool_calls, tool_call_id, name, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`, convID, role, content, tc, toolCallID, name, now)
+	if err != nil {
+		return 0, err
+	}
+	_, _ = a.db.Exec(`UPDATE llm_conversations SET updated_at = ? WHERE id = ?`, now, convID)
+	return res.LastInsertId()
+}
+
+func (a *App) listLLMConversations() ([]llmConversation, error) {
+	rows, err := a.db.Query(`SELECT id, title, created_at, updated_at FROM llm_conversations ORDER BY updated_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []llmConversation{}
+	for rows.Next() {
+		var c llmConversation
+		if rows.Scan(&c.ID, &c.Title, &c.CreatedAt, &c.UpdatedAt) == nil {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+func (a *App) createLLMConversation(title string) (llmConversation, error) {
+	now := nowIso()
+	if strings.TrimSpace(title) == "" {
+		title = "新对话"
+	}
+	if utf8.RuneCountInString(title) > 40 {
+		title = string([]rune(title)[:40]) + "…"
+	}
+	c := llmConversation{ID: "c_" + randomToken(12), Title: title, CreatedAt: now, UpdatedAt: now}
+	_, err := a.db.Exec(`INSERT INTO llm_conversations (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)`, c.ID, c.Title, c.CreatedAt, c.UpdatedAt)
+	return c, err
+}
+
+func (a *App) deleteLLMConversation(id string) error {
+	res, err := a.db.Exec(`DELETE FROM llm_conversations WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return notFound()
+	}
+	return nil
+}
+
+func sseWrite(w http.ResponseWriter, flusher http.Flusher, event string, data any) {
+	raw, _ := json.Marshal(data)
+	_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, string(raw))
+	if flusher != nil {
+		flusher.Flush()
+	}
+}
+
+func sseStart(w http.ResponseWriter) (http.Flusher, bool) {
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache, no-transform")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	flusher, _ := w.(http.Flusher)
+	if flusher != nil {
+		flusher.Flush()
+	}
+	return flusher, true
+}
+
+type llmStreamResult struct {
+	Content   string
+	ToolCalls []llmToolCall
+}
+
+func (a *App) callLLMStream(rec llmConfigRecord, messages []map[string]any, onDelta func(string), onToolCallPartial func()) (llmStreamResult, error) {
+	key, err := a.decryptToken(rec.APIKeyEnc)
+	if err != nil {
+		return llmStreamResult{}, apiErr(500, "token_enc_key_unavailable", "模型 API Key 解密失败，请检查 <DATA_DIR>/token-enc.key 或重新配置模型。")
+	}
+	payload := map[string]any{
+		"model":       rec.Model,
+		"messages":    messages,
+		"tools":       a.llmToolsPayload(),
+		"tool_choice": "auto",
+		"stream":      true,
+		"temperature": rec.Temperature,
+	}
+	raw, _ := json.Marshal(payload)
+	req, err := http.NewRequest(http.MethodPost, llmEndpoint(rec.BaseURL), bytes.NewReader(raw))
+	if err != nil {
+		return llmStreamResult{}, apiErr(400, "invalid_llm_config", "模型 Base URL 不正确。")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream, application/json")
+	req.Header.Set("Authorization", "Bearer "+key)
+	client := &http.Client{Timeout: 120 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return llmStreamResult{}, &AppError{Status: 502, Code: "llm_network", Message: "无法连接模型服务：" + err.Error()}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+		return llmStreamResult{}, &AppError{Status: 502, Code: "llm_upstream", Message: llmHTTPError(resp.StatusCode, string(body))}
+	}
+	if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "application/json") {
+		// Non-streaming fallback response.
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+		var parsed struct {
+			Choices []struct {
+				Message struct {
+					Content   string        `json:"content"`
+					ToolCalls []llmToolCall `json:"tool_calls"`
+				} `json:"message"`
+			} `json:"choices"`
+			Error any `json:"error"`
+		}
+		if err := json.Unmarshal(body, &parsed); err != nil {
+			return llmStreamResult{}, &AppError{Status: 502, Code: "llm_upstream", Message: "模型服务返回了无法解析的响应。"}
+		}
+		if len(parsed.Choices) == 0 {
+			return llmStreamResult{}, &AppError{Status: 502, Code: "llm_upstream", Message: "模型服务没有返回任何结果。"}
+		}
+		msg := parsed.Choices[0].Message
+		if msg.Content != "" && onDelta != nil {
+			onDelta(msg.Content)
+		}
+		return llmStreamResult{Content: msg.Content, ToolCalls: msg.ToolCalls}, nil
+	}
+	result := llmStreamResult{}
+	type partialCall struct {
+		id, name string
+		args     strings.Builder
+	}
+	calls := map[int]*partialCall{}
+	order := []int{}
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, ":") || !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if data == "[DONE]" {
+			break
+		}
+		var chunk struct {
+			Choices []struct {
+				Delta struct {
+					Content   string `json:"content"`
+					ToolCalls []struct {
+						Index    int    `json:"index"`
+						ID       string `json:"id"`
+						Type     string `json:"type"`
+						Function struct {
+							Name      string `json:"name"`
+							Arguments string `json:"arguments"`
+						} `json:"function"`
+					} `json:"tool_calls"`
+				} `json:"delta"`
+			} `json:"choices"`
+			Error any `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			continue
+		}
+		if len(chunk.Choices) == 0 {
+			continue
+		}
+		delta := chunk.Choices[0].Delta
+		if delta.Content != "" {
+			result.Content += delta.Content
+			if onDelta != nil {
+				onDelta(delta.Content)
+			}
+		}
+		for _, tc := range delta.ToolCalls {
+			pc, ok := calls[tc.Index]
+			if !ok {
+				pc = &partialCall{}
+				calls[tc.Index] = pc
+				order = append(order, tc.Index)
+			}
+			if tc.ID != "" {
+				pc.id = tc.ID
+			}
+			if tc.Function.Name != "" {
+				pc.name += tc.Function.Name
+			}
+			if tc.Function.Arguments != "" {
+				pc.args.WriteString(tc.Function.Arguments)
+				if onToolCallPartial != nil {
+					onToolCallPartial()
+				}
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return llmStreamResult{}, &AppError{Status: 502, Code: "llm_network", Message: "读取模型流式响应失败：" + err.Error()}
+	}
+	for _, idx := range order {
+		pc := calls[idx]
+		tc := llmToolCall{ID: pc.id, Type: "function"}
+		if tc.ID == "" {
+			tc.ID = "call_" + randomToken(6)
+		}
+		tc.Function.Name = pc.name
+		tc.Function.Arguments = pc.args.String()
+		result.ToolCalls = append(result.ToolCalls, tc)
+	}
+	return result, nil
+}
+
+func chatMessagesPayload(history []llmMessage) []map[string]any {
+	out := []map[string]any{}
+	out = append(out, map[string]any{
+		"role":    "system",
+		"content": "你是 PromptManager 的 AI 管理助手。你可以通过工具读取与管理提示词、文件夹、标签、版本和统计。先读取当前状态拿到准确 id，再执行修改；回答简洁、使用中文。破坏性操作会由系统弹出确认，尚未得到工具结果前不要声称操作已完成。",
+	})
+	for _, m := range history {
+		item := map[string]any{"role": m.Role, "content": m.Content}
+		if m.Role == "assistant" && len(m.ToolCalls) > 0 {
+			item["tool_calls"] = m.ToolCalls
+			if m.Content == "" {
+				item["content"] = nil
+			}
+		}
+		if m.Role == "tool" {
+			item["tool_call_id"] = m.ToolCallID
+			if m.Name != "" {
+				item["name"] = m.Name
+			}
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func toolArgsFromString(raw string) map[string]any {
+	args := map[string]any{}
+	if strings.TrimSpace(raw) == "" {
+		return args
+	}
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.UseNumber()
+	_ = decoder.Decode(&args)
+	return args
+}
+
+func parseArgs(raw string) map[string]any {
+	args := map[string]any{}
+	if strings.TrimSpace(raw) == "" {
+		return args
+	}
+	if err := json.Unmarshal([]byte(raw), &args); err != nil {
+		return map[string]any{}
+	}
+	return args
+}
+
+// runAgentLoop streams model output, executes non-destructive tools, and pauses on destructive ones.
+func (a *App) runAgentLoop(w http.ResponseWriter, flusher http.Flusher, convID string, rec llmConfigRecord, principal Principal) {
+	for iteration := 0; iteration < 8; iteration++ {
+		history, err := a.loadLLMMessages(convID)
+		if err != nil {
+			sseWrite(w, flusher, "error", map[string]any{"message": "读取会话失败：" + err.Error()})
+			return
+		}
+		payload := chatMessagesPayload(history)
+		res, err := a.callLLMStream(rec, payload, func(delta string) {
+			sseWrite(w, flusher, "delta", map[string]any{"text": delta})
+		}, nil)
+		if err != nil {
+			appErr := asAppError(err)
+			msg := err.Error()
+			code := "llm_error"
+			if appErr != nil {
+				msg = appErr.Message
+				code = appErr.Code
+			}
+			sseWrite(w, flusher, "error", map[string]any{"code": code, "message": msg})
+			return
+		}
+		if res.Content != "" || len(res.ToolCalls) > 0 {
+			if _, err := a.appendLLMMessage(convID, "assistant", res.Content, res.ToolCalls, "", ""); err != nil {
+				sseWrite(w, flusher, "error", map[string]any{"message": "保存消息失败"})
+				return
+			}
+		}
+		if len(res.ToolCalls) == 0 {
+			sseWrite(w, flusher, "done", map[string]any{"conversation_id": convID})
+			return
+		}
+		// Execute tool calls in order. A destructive tool pauses the turn for explicit confirmation.
+		paused := false
+		for _, tc := range res.ToolCalls {
+			tool := a.findTool(tc.Function.Name)
+			if tool == nil {
+				resultText := "未知工具：" + tc.Function.Name
+				_, _ = a.appendLLMMessage(convID, "tool", resultText, nil, tc.ID, tc.Function.Name)
+				sseWrite(w, flusher, "tool_result", map[string]any{"name": tc.Function.Name, "ok": false, "error": resultText})
+				continue
+			}
+			args := parseArgs(tc.Function.Arguments)
+			if tool.Destructive {
+				actionID := "act_" + randomToken(12)
+				_, err := a.db.Exec(`INSERT INTO llm_pending_actions (id, conversation_id, tool_name, arguments_json, tool_call_id, status, created_at)
+					VALUES (?, ?, ?, ?, ?, 'pending', ?)`, actionID, convID, tool.Name, tc.Function.Arguments, tc.ID, nowIso())
+				if err != nil {
+					sseWrite(w, flusher, "error", map[string]any{"message": "创建待确认动作失败"})
+					return
+				}
+				sseWrite(w, flusher, "confirm_required", map[string]any{
+					"action_id": actionID, "tool_name": tool.Name, "title": tool.Title,
+					"description": tool.Description, "arguments": args,
+				})
+				paused = true
+				break
+			}
+			sseWrite(w, flusher, "tool_start", map[string]any{"name": tool.Name, "title": tool.Title, "arguments": args})
+			out, err := a.callTool(principal, tool.Name, args)
+			if err != nil {
+				appErr := asAppError(err)
+				text := err.Error()
+				if appErr != nil {
+					if appErr.Message != "" {
+						text = appErr.Code + ": " + appErr.Message
+					} else {
+						text = appErr.Code
+					}
+				}
+				_, _ = a.appendLLMMessage(convID, "tool", text, nil, tc.ID, tool.Name)
+				sseWrite(w, flusher, "tool_result", map[string]any{"name": tool.Name, "ok": false, "error": text})
+				continue
+			}
+			raw, _ := json.Marshal(out)
+			_, _ = a.appendLLMMessage(convID, "tool", string(raw), nil, tc.ID, tool.Name)
+			sseWrite(w, flusher, "tool_result", map[string]any{"name": tool.Name, "ok": true, "result": out})
+		}
+		if paused {
+			return
+		}
+	}
+	sseWrite(w, flusher, "error", map[string]any{"message": "工具调用轮次过多，已停止。"})
+}
+
+func (a *App) handleLLMChat(w http.ResponseWriter, r *http.Request) {
+	rec, err := a.getLLMConfig()
+	if err != nil || rec == nil {
+		writeJSONStatus(w, 400, map[string]any{"error": "llm_not_configured", "message": "尚未配置大模型，请先到「管理 → 模型配置」填写 Base URL、API Key 与模型名。"})
+		return
+	}
+	var body struct {
+		ConversationID string `json:"conversation_id"`
+		Message        string `json:"message"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSONStatus(w, 400, map[string]any{"error": "invalid_body"})
+		return
+	}
+	body.Message = strings.TrimSpace(body.Message)
+	if body.Message == "" {
+		writeJSONStatus(w, 400, map[string]any{"error": "invalid_body", "message": "消息不能为空"})
+		return
+	}
+	convID := body.ConversationID
+	if convID == "" {
+		conv, err := a.createLLMConversation(body.Message)
+		if err != nil {
+			writeJSONStatus(w, 500, map[string]any{"error": "internal_error"})
+			return
+		}
+		convID = conv.ID
+	} else {
+		var one string
+		if err := a.db.QueryRow(`SELECT id FROM llm_conversations WHERE id = ?`, convID).Scan(&one); errors.Is(err, sql.ErrNoRows) {
+			writeJSONStatus(w, 404, map[string]any{"error": "not_found"})
+			return
+		}
+	}
+	if _, err := a.appendLLMMessage(convID, "user", body.Message, nil, "", ""); err != nil {
+		writeJSONStatus(w, 500, map[string]any{"error": "internal_error"})
+		return
+	}
+	flusher, _ := sseStart(w)
+	sseWrite(w, flusher, "meta", map[string]any{"conversation_id": convID})
+	principal := PrincipalFromContext(r)
+	if principal == nil {
+		principal = &Principal{Kind: "session", Username: "admin", Channel: "session", Scope: "write"}
+	}
+	a.runAgentLoop(w, flusher, convID, *rec, *principal)
+}
+
+func (a *App) handleLLMAction(w http.ResponseWriter, r *http.Request, actionID string, approve bool) {
+	rec, err := a.getLLMConfig()
+	if err != nil || rec == nil {
+		writeJSONStatus(w, 400, map[string]any{"error": "llm_not_configured"})
+		return
+	}
+	var action llmPendingAction
+	var resolved sql.NullString
+	err = a.db.QueryRow(`SELECT id, conversation_id, tool_name, arguments_json, tool_call_id, status FROM llm_pending_actions WHERE id = ?`, actionID).
+		Scan(&action.ID, &action.Conversation, &action.ToolName, &action.Arguments, &action.ToolCallID, &action.Status)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeJSONStatus(w, 404, map[string]any{"error": "not_found"})
+		return
+	}
+	if err != nil {
+		writeJSONStatus(w, 500, map[string]any{"error": "internal_error"})
+		return
+	}
+	if action.Status != "pending" {
+		writeJSONStatus(w, 409, map[string]any{"error": "action_resolved", "message": "该操作已经处理过。"})
+		return
+	}
+	_ = resolved
+	status := "rejected"
+	if approve {
+		status = "approved"
+	}
+	if _, err := a.db.Exec(`UPDATE llm_pending_actions SET status = ?, resolved_at = ? WHERE id = ?`, status, nowIso(), actionID); err != nil {
+		writeJSONStatus(w, 500, map[string]any{"error": "internal_error"})
+		return
+	}
+	flusher, _ := sseStart(w)
+	sseWrite(w, flusher, "meta", map[string]any{"conversation_id": action.Conversation})
+	principal := PrincipalFromContext(r)
+	if principal == nil {
+		principal = &Principal{Kind: "session", Username: "admin", Channel: "session", Scope: "write"}
+	}
+	if !approve {
+		_, _ = a.appendLLMMessage(action.Conversation, "tool", "用户拒绝执行该操作。请告知用户未做任何修改。", nil, action.ToolCallID, action.ToolName)
+		sseWrite(w, flusher, "tool_result", map[string]any{"name": action.ToolName, "ok": false, "rejected": true, "error": "用户拒绝执行"})
+		a.runAgentLoop(w, flusher, action.Conversation, *rec, *principal)
+		return
+	}
+	tool := a.findTool(action.ToolName)
+	if tool == nil {
+		msg := "未知工具：" + action.ToolName
+		_, _ = a.appendLLMMessage(action.Conversation, "tool", msg, nil, action.ToolCallID, action.ToolName)
+		sseWrite(w, flusher, "tool_result", map[string]any{"name": action.ToolName, "ok": false, "error": msg})
+		a.runAgentLoop(w, flusher, action.Conversation, *rec, *principal)
+		return
+	}
+	args := parseArgs(action.Arguments)
+	sseWrite(w, flusher, "tool_start", map[string]any{"name": tool.Name, "title": tool.Title, "arguments": args})
+	out, err := a.callTool(*principal, tool.Name, args)
+	if err != nil {
+		appErr := asAppError(err)
+		text := err.Error()
+		if appErr != nil {
+			text = appErr.Code
+			if appErr.Message != "" {
+				text += ": " + appErr.Message
+			}
+		}
+		_, _ = a.appendLLMMessage(action.Conversation, "tool", text, nil, action.ToolCallID, tool.Name)
+		sseWrite(w, flusher, "tool_result", map[string]any{"name": tool.Name, "ok": false, "error": text})
+	} else {
+		raw, _ := json.Marshal(out)
+		_, _ = a.appendLLMMessage(action.Conversation, "tool", string(raw), nil, action.ToolCallID, tool.Name)
+		sseWrite(w, flusher, "tool_result", map[string]any{"name": tool.Name, "ok": true, "result": out})
+	}
+	a.runAgentLoop(w, flusher, action.Conversation, *rec, *principal)
+}
+
+var _ = strconv.Itoa

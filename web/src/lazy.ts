@@ -34,3 +34,5 @@ export const LazyAboutModal = lazy(() => import('./components/AboutModal'));
 export const LazyVarsDialog = lazy(() => import('./components/VarsDialog'));
 /** FR-125：远程数据同步弹窗（只在点菜单时加载；手动触发才出网） */
 export const LazySyncModal = lazy(() => import('./components/SyncModal'));
+/** AI 助手对话面板（Go 重构新增） */
+export const LazyChatPanel = lazy(() => import('./components/ChatPanel'));

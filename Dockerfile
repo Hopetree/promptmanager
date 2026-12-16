@@ -1,57 +1,40 @@
-#
-# promptmanager 容器镜像（多阶段构建）
-#
-# 构建（项目根目录）： docker build -t promptmanager:1.0.0 .
-# 运行：              见 deploy/container.md，或直接用 docker-compose.yml
-#
-# 设计要点：
-#   · **builder 用完整 node:24（自带 python3/make/g++）**：better-sqlite3 是原生模块，
-#     其 install 脚本走 `node-gyp rebuild`（从源码编译）；slim 镜像没有工具链会编译失败。
-#     在 builder 里编译一次，runtime 直接拷贝 —— runtime 因此不需要工具链。
-#   · runtime 用 node:24-slim（镜像小），非 root 运行（镜像自带 node 用户，uid 1000）。
-#   · 刻意**不用 alpine**：musl 与 better-sqlite3 的预编译二进制/编译产物兼容性更差。
-#   · 数据落在卷挂载点 /data（SQLite 单文件 + media/），容器重建不丢数据。
-#   · 健康检查用 node 内置 fetch（slim 镜像不含 curl）。
+# promptmanager 2.x —— Go 单二进制 + 内嵌前端
+# 多阶段构建：Node 只负责构建 Vite 前端；最终镜像里只有 Go 二进制（distroless static，无 shell / 无 Node）。
 
-FROM node:24 AS builder
-WORKDIR /app
-
-# 依赖层（单独一层，利用构建缓存）
+FROM node:24 AS web-builder
+WORKDIR /src
 COPY package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund
-
-# 源码与构建配置
-COPY tsconfig.json tsconfig.tests.json vite.config.ts ./
-COPY src ./src
+RUN npm ci --no-audit --no-fund --cache .npm-cache
+COPY tsconfig.json vite.config.ts ./
 COPY web ./web
-COPY bin ./bin
+COPY scripts ./scripts
+RUN ./node_modules/.bin/vite build
+
+FROM golang:1.26 AS go-builder
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
 COPY migrations ./migrations
-RUN npm run build
+# 把前端产物放进 embedding 目录（不依赖构建机上的 dist/web）
+RUN rm -rf internal/webdist/files && mkdir -p internal/webdist/files
+COPY --from=web-builder /src/dist/web ./internal/webdist/files
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/promptmanager ./cmd/promptmanager \
+    && mkdir -p /out/data && chown 65532:65532 /out/data
 
-# 裁掉 devDependencies（保留已编译好的生产依赖，含 better-sqlite3 的 .node）
-RUN npm prune --omit=dev
-
-# ---------- 运行阶段 ----------
-FROM node:24-slim AS runtime
-
-ENV NODE_ENV=production     HOST=0.0.0.0     PORT=8767     DATA_DIR=/data
-
+FROM gcr.io/distroless/static-debian12:nonroot
 WORKDIR /app
+COPY --from=go-builder --chown=nonroot:nonroot /out/promptmanager /app/promptmanager
+COPY --from=go-builder --chown=nonroot:nonroot /out/data /data
 
-# 直接拷贝 builder 里**已安装/已编译**的依赖 —— 避免在无工具链的 runtime 里重新编译原生模块
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/bin ./bin
-COPY --from=builder /app/migrations ./migrations
-COPY package.json package-lock.json ./
-
-# 数据目录 + 属主（卷挂载后沿用宿主目录属主；首次创建时给 node 用户）
-RUN mkdir -p /data && chown -R node:node /data /app
-
-USER node
-
+ENV HOST=0.0.0.0 PORT=8767 DATA_DIR=/data
+VOLUME ["/data"]
 EXPOSE 8767
+USER nonroot:nonroot
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8767)+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["/app/promptmanager", "healthcheck"]
 
-CMD ["node", "dist/server/index.js"]
+ENTRYPOINT ["/app/promptmanager"]
+CMD ["serve"]

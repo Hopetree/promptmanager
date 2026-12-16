@@ -8,6 +8,27 @@
 
 - （无）
 
+## [2.0.0] — 2026-12-16
+
+**架构重构版**：后端由 Node/TypeScript 全面改写为 **Go 1.26 单二进制**，前端构建产物内嵌，容器只运行 Go 进程；新增独立管理后台、完整 MCP 工具面与大模型对话式管理。
+
+### 新增（Added）
+
+- **Go 单二进制后端**：`cmd/promptmanager` + `internal/app`；SQLite 使用纯 Go 驱动（WAL + FTS5 trigram），内嵌 `migrations/*.sql`；Docker 最终镜像为 distroless static，无 Node/shell。
+- **数据兼容**：沿用 1.x SQLite schema、`pm_sid` 会话、Argon2id 口令哈希、AES-256-GCM Token/GitHub 令牌密文与 `token-enc.key` 格式；原数据库可直接升级。
+- **独立管理后台 `/admin`**：左侧菜单承载管理概览、AI 助手、模型配置、MCP 接入、API 令牌、使用统计、数据与同步、系统信息。
+- **完整 MCP**：统一工具注册表提供 21 个工具（8 只读 + 13 写入），支持无状态 Streamable HTTP `POST /mcp` 与 `promptmanager mcp` stdio；按令牌 `read`/`write` scope 鉴权；管理后台提供实时工具清单与接入配置。
+- **大模型能力**：单一 OpenAI 兼容模型配置（Base URL / API Key 加密存储 / 模型 / Temperature / 连通性测试）；AI 助手流式对话、历史会话、工具调用可视化；删除/回滚等破坏性操作需用户确认后执行。
+- **迁移 008**：`llm_config`、`llm_conversations`、`llm_messages`、`llm_pending_actions`。
+- **CLI**：`promptmanager serve|migrate|healthcheck|user|token|export|get|render|mcp|version`。
+
+### 变更（Changed）
+
+- 顶栏重构：新增「AI 助手」与「管理」入口；原「更多」里的使用统计/令牌/导入导出/同步/关于/改密码全部迁入管理后台。
+- 前端构建继续使用 React 19 + antd 6 + Vite；构建产物经 `scripts/sync-web.mjs` 同步到 `internal/webdist/files` 并 embed。
+- 包管理与 CI 切换为 Go 1.26 + 前端构建/类型检查 + `go test ./...`。
+- 删除已不再使用的 Node 后端源码与旧验收脚本。
+
 ## [1.5.0] — 2026-09-30
 
 **功能版**：新增「**远程数据同步**」—— 把全量快照**手动**推 / 拉到自己的 GitHub 私有仓库。

@@ -7,6 +7,10 @@ import type {
   CreatedToken,
   ExportFile,
   Folder,
+  LLMConfigView,
+  LLMConversation,
+  LLMMessage,
+  MCPInventory,
   ImportResult,
   Prompt,
   PromptListResponse,
@@ -212,7 +216,100 @@ export const api = {
   /** 从云端恢复：`replace` 必须带 `confirm: true`，且服务端会先自动写本地快照。 */
   syncPull: (mode: 'merge' | 'replace', confirm: boolean) =>
     request<SyncPullResult>('POST', '/api/sync/pull', { mode, confirm }),
+
+  // ───────────────────── Go 重构：MCP 清单 / 大模型配置与对话 ─────────────────────
+
+  mcpInventory: () => request<MCPInventory>('GET', '/api/mcp/inventory'),
+
+  llmConfig: () => request<LLMConfigView>('GET', '/api/llm/config'),
+  saveLLMConfig: (input: { base_url?: string; model?: string; api_key?: string; temperature?: number }) =>
+    request<LLMConfigView>('PUT', '/api/llm/config', input),
+  testLLM: (input: { base_url?: string; model?: string; api_key?: string; temperature?: number }) =>
+    request<{ ok: boolean; message: string; model?: string; latency_ms?: number }>('POST', '/api/llm/test', input),
+  llmConversations: () => request<{ items: LLMConversation[] }>('GET', '/api/llm/conversations'),
+  createLLMConversation: (title?: string) =>
+    request<LLMConversation>('POST', '/api/llm/conversations', title === undefined ? {} : { title }),
+  llmMessages: (id: string) =>
+    request<{ items: LLMMessage[] }>('GET', `/api/llm/conversations/${encodeURIComponent(id)}/messages`),
+  deleteLLMConversation: (id: string) =>
+    request<void>('DELETE', `/api/llm/conversations/${encodeURIComponent(id)}`),
+  healthz: async (): Promise<{ status: string; version: string }> => {
+    const response = await fetch('/healthz', { credentials: 'same-origin' });
+    if (!response.ok) throw new ApiError(response.status, 'healthz_failed', `HTTP ${String(response.status)}`);
+    return (await response.json()) as { status: string; version: string };
+  },
 };
+
+/**
+ * 读取 SSE 流并逐事件回调（用于 AI 对话与待确认动作）。
+ * 只认同源 POST；非 2xx 会解析 JSON 错误体并抛出 ApiError。
+ */
+export async function streamSSE(
+  path: string,
+  body: unknown,
+  onEvent: (event: string, data: unknown) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const response = await fetch(path, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { accept: 'text/event-stream', 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    ...(signal === undefined ? {} : { signal }),
+  });
+  if (!response.ok) {
+    const text = await response.text();
+    let json: unknown;
+    try {
+      json = text === '' ? undefined : JSON.parse(text);
+    } catch {
+      json = undefined;
+    }
+    const errorBody = (json ?? {}) as { error?: unknown; message?: unknown; details?: unknown };
+    throw new ApiError(
+      response.status,
+      typeof errorBody.error === 'string' ? errorBody.error : undefined,
+      `HTTP ${String(response.status)}${typeof errorBody.error === 'string' ? ` ${errorBody.error}` : ''}`,
+      errorBody.details,
+      typeof errorBody.message === 'string' ? errorBody.message : undefined,
+    );
+  }
+  if (response.body === null) throw new Error('浏览器不支持流式响应');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  const dispatch = (block: string): void => {
+    const lines = block.replaceAll('\r\n', '\n').split('\n');
+    let event = 'message';
+    const dataLines: string[] = [];
+    for (const line of lines) {
+      if (line.startsWith('event:')) event = line.slice(6).trim();
+      else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+    }
+    if (dataLines.length === 0) return;
+    const raw = dataLines.join('\n');
+    let data: unknown = raw;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      /* 不是 JSON 就传原始字符串 */
+    }
+    onEvent(event, data);
+  };
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx = buffer.indexOf('\n\n');
+    while (idx >= 0) {
+      dispatch(buffer.slice(0, idx));
+      buffer = buffer.slice(idx + 2);
+      idx = buffer.indexOf('\n\n');
+    }
+  }
+  buffer += decoder.decode();
+  if (buffer.trim() !== '') dispatch(buffer);
+}
 
 /** 统一的用户可读错误文案（401 单独判，用于把用户踢回登录页）。 */
 export function describeError(error: unknown): string {
