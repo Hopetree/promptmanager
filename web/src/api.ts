@@ -11,6 +11,7 @@ import type {
   LLMConversation,
   LLMMessage,
   MCPInventory,
+  PendingLLMAction,
   ImportResult,
   Prompt,
   PromptListResponse,
@@ -226,11 +227,21 @@ export const api = {
     request<LLMConfigView>('PUT', '/api/llm/config', input),
   testLLM: (input: { base_url?: string; model?: string; api_key?: string; temperature?: number }) =>
     request<{ ok: boolean; message: string; model?: string; latency_ms?: number }>('POST', '/api/llm/test', input),
-  llmConversations: () => request<{ items: LLMConversation[] }>('GET', '/api/llm/conversations'),
-  createLLMConversation: (title?: string) =>
-    request<LLMConversation>('POST', '/api/llm/conversations', title === undefined ? {} : { title }),
+  llmConversations: (promptId?: number) =>
+    request<{ items: LLMConversation[] }>(
+      'GET',
+      promptId === undefined ? '/api/llm/conversations' : `/api/llm/conversations?prompt_id=${String(promptId)}`,
+    ),
+  createLLMConversation: (title?: string, promptId?: number) =>
+    request<LLMConversation>('POST', '/api/llm/conversations', {
+      ...(title === undefined ? {} : { title }),
+      ...(promptId === undefined ? {} : { prompt_id: promptId }),
+    }),
   llmMessages: (id: string) =>
-    request<{ items: LLMMessage[] }>('GET', `/api/llm/conversations/${encodeURIComponent(id)}/messages`),
+    request<{ items: LLMMessage[]; pending_actions?: PendingLLMAction[] }>(
+      'GET',
+      `/api/llm/conversations/${encodeURIComponent(id)}/messages`,
+    ),
   deleteLLMConversation: (id: string) =>
     request<void>('DELETE', `/api/llm/conversations/${encodeURIComponent(id)}`),
   healthz: async (): Promise<{ status: string; version: string }> => {

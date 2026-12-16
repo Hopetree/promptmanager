@@ -1228,7 +1228,15 @@ func (a *App) handleTestLLM(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *App) handleListConversations(w http.ResponseWriter, r *http.Request) error {
-	items, err := a.listLLMConversations()
+	var promptFilter *int64
+	if raw := r.URL.Query().Get("prompt_id"); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id < 1 {
+			return invalidBody(map[string]any{"path": "prompt_id", "message": "prompt_id 必须为正整数"})
+		}
+		promptFilter = &id
+	}
+	items, err := a.listLLMConversations(promptFilter)
 	if err != nil {
 		return err
 	}
@@ -1242,7 +1250,16 @@ func (a *App) handleCreateConversation(w http.ResponseWriter, r *http.Request) e
 		return err
 	}
 	title, _ := body["title"].(string)
-	c, err := a.createLLMConversation(title)
+	var promptID *int64
+	if raw, ok := body["prompt_id"]; ok && raw != nil {
+		if n, ok := raw.(float64); ok && n == float64(int64(n)) && n >= 1 {
+			id := int64(n)
+			promptID = &id
+		} else {
+			return invalidBody(map[string]any{"path": "prompt_id", "message": "prompt_id 必须是 >= 1 的整数"})
+		}
+	}
+	c, err := a.createLLMConversation(title, promptID)
 	if err != nil {
 		return err
 	}
@@ -1267,7 +1284,27 @@ func (a *App) handleListMessages(w http.ResponseWriter, r *http.Request) error {
 	if items == nil {
 		items = []llmMessage{}
 	}
-	writeJSON(w, map[string]any{"items": items})
+	pending := []map[string]any{}
+	prows, err := a.db.Query(`SELECT id, tool_name, arguments_json, tool_call_id, created_at FROM llm_pending_actions WHERE conversation_id = ? AND status = 'pending' ORDER BY created_at ASC`, id)
+	if err == nil {
+		defer prows.Close()
+		for prows.Next() {
+			var actionID, toolName, argsJSON, toolCallID, createdAt string
+			if prows.Scan(&actionID, &toolName, &argsJSON, &toolCallID, &createdAt) == nil {
+				toolTitle, toolDesc := toolName, ""
+				if tool := a.findTool(toolName); tool != nil {
+					toolTitle = tool.Title
+					toolDesc = tool.Description
+				}
+				pending = append(pending, map[string]any{
+					"action_id": actionID, "tool_name": toolName, "title": toolTitle,
+					"description": toolDesc, "arguments": parseArgs(argsJSON),
+					"tool_call_id": toolCallID, "created_at": createdAt,
+				})
+			}
+		}
+	}
+	writeJSON(w, map[string]any{"items": items, "pending_actions": pending})
 	return nil
 }
 

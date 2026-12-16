@@ -6,6 +6,7 @@ import {
   EditOutlined,
   ExpandOutlined,
   HistoryOutlined,
+  RobotOutlined,
 } from '@ant-design/icons';
 import { Button, Drawer, Flex, Modal, Popconfirm, Segmented, Select, Space, Switch, Tag, TreeSelect, Typography, theme } from 'antd';
 import { Suspense, useRef, useState } from 'react';
@@ -30,6 +31,8 @@ export interface PromptDetailPanelProps {
   onDelete: (prompt: Prompt) => void;
   /** 去编辑（打开编辑器改这一条） */
   onEdit: (prompt: Prompt) => void;
+  /** 直接进入针对这条提示词的 AI 修改对话 */
+  onAiEdit: (prompt: Prompt) => void;
   /** 回滚后重新取这条 prompt（保持详情打开、内容刷新） */
   onReload: (prompt: Prompt) => void;
   onUnauthorized: () => void;
@@ -63,6 +66,7 @@ export function PromptDetailPanel({
   onCopy,
   onDelete,
   onEdit,
+  onAiEdit,
   onReload,
   onUnauthorized,
   onToggleFavorite,
@@ -106,6 +110,16 @@ export function PromptDetailPanel({
           v{prompt.version_no} · 更新于 {formatDateTime(prompt.updated_at)} · 取用 {prompt.use_count} 次
         </Typography.Text>
         <Space size={8} style={{ marginLeft: 'auto' }}>
+          <Button
+            size="small"
+            icon={<RobotOutlined />}
+            onClick={() => onAiEdit(prompt)}
+            data-testid="pm-detail-ai"
+            type="primary"
+            ghost
+          >
+            AI 修改
+          </Button>
           <Button size="small" icon={<EditOutlined />} onClick={() => onEdit(prompt)} data-testid="pm-detail-edit">
             去编辑
           </Button>
@@ -344,6 +358,7 @@ export default function PromptDetail({
   onCopy,
   onDelete,
   onEdit,
+  onAiEdit,
   onReload,
   onUnauthorized,
   onToggleFavorite,
@@ -362,6 +377,7 @@ export default function PromptDetail({
       onCopy={onCopy}
       onDelete={onDelete}
       onEdit={onEdit}
+      onAiEdit={onAiEdit}
       onReload={onReload}
       onUnauthorized={onUnauthorized}
       onToggleFavorite={onToggleFavorite}

@@ -121,8 +121,19 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
   /** FR-62：编辑器全屏（状态放在这里，Esc 与外壳隐藏才能统一处理） */
   const [editorFullscreen, setEditorFullscreen] = useState(false);
   const [siderOpen, setSiderOpen] = useState(false);
-  /** AI 助手对话抽屉 */
+  /** AI 助手对话抽屉：aiPrompt 非空 = 针对该提示词的修改对话 */
   const [aiOpen, setAiOpen] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState<Prompt | null>(null);
+
+  const openAIGeneral = useCallback((): void => {
+    setAiPrompt(null);
+    setAiOpen(true);
+  }, []);
+
+  const openAIForPrompt = useCallback((prompt: Prompt): void => {
+    setAiPrompt(prompt);
+    setAiOpen(true);
+  }, []);
 
   const handleUnauthorized = useCallback((): void => {
     message.warning('会话已失效，请重新登录');
@@ -235,6 +246,23 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
   const refresh = useCallback((): void => {
     setRefreshKey((key) => key + 1);
   }, []);
+
+  /** AI 工具修改了库内资源：刷新列表/筛选，并同步当前打开的详情与分栏右栏。 */
+  const handleAiDataChanged = useCallback((): void => {
+    refresh();
+    const reload = (current: Prompt | null, apply: (next: Prompt | null) => void): void => {
+      if (current === null || current.id === 0) return;
+      void (async () => {
+        try {
+          apply(await api.getPrompt(current.id));
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 404) apply(null);
+        }
+      })();
+    };
+    reload(selected, setSelected);
+    reload(detail, setDetail);
+  }, [detail, refresh, selected]);
 
   useEffect(() => writePref('pm-use-sort', useSort), [useSort]);
   useEffect(() => writePref('pm-view-mode', viewMode), [viewMode]);
@@ -696,6 +724,7 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
             refresh();
           }}
           onCopyText={(text, label) => void copier.copyText(text, label)}
+          onAiEdit={openAIForPrompt}
           onUnauthorized={handleUnauthorized}
           fullscreen={editorFullscreen}
           onToggleFullscreen={() => setEditorFullscreen((value) => !value)}
@@ -713,7 +742,7 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
         onOpenFilters={() => setSiderOpen(true)}
         onCreate={createPrompt}
         onOpenAdmin={onOpenAdmin}
-        onOpenAI={() => setAiOpen(true)}
+        onOpenAI={openAIGeneral}
         onLogout={logout}
         onGoHome={goHome}
       />
@@ -753,6 +782,7 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
             onOpenDetail={(prompt) => void openDetail(prompt)}
             onEdit={(prompt) => void openEditor(prompt.id, 'list')}
             onEditDetail={(prompt) => void openEditor(prompt.id, 'detail')}
+            onAiEdit={openAIForPrompt}
             onDelete={(prompt) => void removePrompt(prompt)}
             onToggleFavorite={(prompt) => void toggleFavorite(prompt)}
             onMetaChange={(prompt, patch) => void patchPromptMeta(prompt, patch)}
@@ -814,25 +844,34 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
       </Drawer>
 
 
-      {/* AI 助手对话抽屉（需先在管理后台配置模型） */}
+      {/* AI 助手对话抽屉（通用 / 针对某条提示词的修改对话） */}
       <Drawer
         open={aiOpen}
         onClose={() => setAiOpen(false)}
         placement="right"
-        width={isMobile ? '100%' : 560}
-        title="AI 助手"
+        width={isMobile ? '100%' : aiPrompt === null ? 560 : 620}
+        title={
+          aiPrompt === null
+            ? 'AI 助手'
+            : `AI 修改 · ${aiPrompt.title === '' ? '(无标题)' : aiPrompt.title}`
+        }
         destroyOnHidden
         styles={{ body: { padding: 12 } }}
       >
         {aiOpen && (
           <Suspense fallback={<LazyFallback label="正在加载 AI 助手…" />}>
             <LazyChatPanel
+              key={aiPrompt === null ? 'general' : `prompt-${String(aiPrompt.id)}`}
               onUnauthorized={handleUnauthorized}
+              onDataChanged={handleAiDataChanged}
               onOpenModelConfig={() => {
                 setAiOpen(false);
                 onOpenAdmin();
               }}
-              height={isMobile ? 'calc(100vh - 220px)' : 560}
+              {...(aiPrompt === null
+                ? {}
+                : { promptId: aiPrompt.id, promptTitle: aiPrompt.title })}
+              height={isMobile ? 'calc(100vh - 220px)' : 580}
             />
           </Suspense>
         )}
@@ -850,6 +889,10 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
         onEdit={(prompt) => {
           setDetail(null);
           void openEditor(prompt.id, 'detail');
+        }}
+        onAiEdit={(prompt) => {
+          setDetail(null);
+          openAIForPrompt(prompt);
         }}
         onToggleFavorite={(prompt) => void toggleFavorite(prompt)}
         folders={folders}

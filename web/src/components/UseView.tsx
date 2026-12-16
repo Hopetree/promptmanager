@@ -1,6 +1,7 @@
 import {
   CopyOutlined,
   DeleteOutlined,
+  RobotOutlined,
   EditOutlined,
   FolderOpenOutlined,
   SearchOutlined,
@@ -113,6 +114,8 @@ interface UseViewProps {
   onEdit: (prompt: Prompt) => void;
   /** 分栏右栏详情面里的「去编辑」（来源 = 详情；FR-55） */
   onEditDetail: (prompt: Prompt) => void;
+  /** 直接进入针对这条提示词的 AI 修改对话 */
+  onAiEdit: (prompt: Prompt) => void;
   /** 删除（**只出现在表格视图行内**，需二次确认；FR-43 / AC-41 ⑤） */
   onDelete: (prompt: Prompt) => void;
   /** FR-57：一键收藏 / 取消收藏（分栏列表项 / 卡片 / 表格行共用） */
@@ -161,6 +164,7 @@ export default function UseView({
   onOpenDetail,
   onEdit,
   onEditDetail,
+  onAiEdit,
   onDelete,
   onToggleFavorite,
   onMetaChange,
@@ -313,7 +317,24 @@ export default function UseView({
         {/* FR-73 ①：末行 marginTop:auto → 恒定贴卡片底边（距底 = body padding 14px） */}
         <Flex align="center" gap={8} style={{ marginTop: 'auto' }} data-testid={`pm-card-footer-${String(prompt.id)}`}>
           {metaLine(prompt)}
-          <span style={{ marginLeft: 'auto' }}>{copyButton(prompt)}</span>
+          <span style={{ marginLeft: 'auto' }}>
+            <Space size={2}>
+              <Tooltip title="AI 修改这条提示词">
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<RobotOutlined />}
+                  aria-label="AI 修改"
+                  data-testid={`pm-card-ai-${String(prompt.id)}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onAiEdit(prompt);
+                  }}
+                />
+              </Tooltip>
+              {copyButton(prompt)}
+            </Space>
+          </span>
         </Flex>
       </Flex>
     </Card>
@@ -381,11 +402,24 @@ export default function UseView({
     {
       title: '操作',
       key: 'actions',
-      width: 192,
+      width: 226,
       render: (_v, prompt) => (
         <Space size={2}>
           <FavoriteStar prompt={prompt} testid={`pm-fav-table-${String(prompt.id)}`} onToggle={onToggleFavorite} />
           {copyButton(prompt)}
+          <Tooltip title="AI 修改这条提示词">
+            <Button
+              type="text"
+              size="small"
+              icon={<RobotOutlined />}
+              aria-label="AI 修改"
+              data-testid={`pm-ai-${String(prompt.id)}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                onAiEdit(prompt);
+              }}
+            />
+          </Tooltip>
           <Tooltip title="编辑">
             <Button
               type="text"
@@ -553,6 +587,7 @@ export default function UseView({
           onDelete={onDelete}
           onEdit={onEdit}
           onEditDetail={onEditDetail}
+          onAiEdit={onAiEdit}
           onReorder={onReorder}
           onReload={onReload}
           onUnauthorized={onUnauthorized}

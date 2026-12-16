@@ -213,6 +213,19 @@ export interface LLMConversation {
   title: string;
   created_at: string;
   updated_at: string;
+  /** 绑定的提示词 id（NULL / 缺省 = 通用对话） */
+  prompt_id?: number | null;
+  prompt_title?: string | null;
+}
+
+export interface PendingLLMAction {
+  action_id: string;
+  tool_name: string;
+  title: string;
+  description: string;
+  arguments: unknown;
+  tool_call_id?: string;
+  created_at?: string;
 }
 
 export interface LLMMessage {

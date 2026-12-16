@@ -315,6 +315,12 @@ func TestLLMChatToolLoopAndConfirmation(t *testing.T) {
 	if convID == "" || actionID == "" {
 		t.Fatalf("missing ids in stream:\n%s", stream)
 	}
+	// Pending action must be discoverable after page reload via messages API.
+	_, msgResp, rawMsgs := apiJSON(t, srv.Config.Handler, "GET", "/api/llm/conversations/"+convID+"/messages", cookie, "", nil)
+	pendingList, _ := msgResp["pending_actions"].([]any)
+	if len(pendingList) != 1 || fmt.Sprint(pendingList[0].(map[string]any)["action_id"]) != actionID {
+		t.Fatalf("pending_actions not returned: %s", rawMsgs)
+	}
 	req = httptest.NewRequest("POST", "/api/llm/actions/"+actionID+"/approve", bytes.NewReader([]byte("{}")))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Cookie", "pm_sid="+cookie)
@@ -328,4 +334,178 @@ func TestLLMChatToolLoopAndConfirmation(t *testing.T) {
 		t.Fatal("prompt still exists after approval")
 	}
 	_ = os.Stdout
+}
+
+func TestPromptBoundConversationAndToolUpdate(t *testing.T) {
+	a := newTestApp(t)
+	cookie := a.testSession(t)
+	srv := httptest.NewServer(a)
+	defer srv.Close()
+
+	// Two prompts; the targeted chat must update #1 without creating a new prompt.
+	_, p1, raw := apiJSON(t, srv.Config.Handler, "POST", "/api/prompts", cookie, "", map[string]any{"title": "原始标题", "user_prompt": "原始内容"})
+	if p1["id"] == nil {
+		t.Fatalf("create p1: %s", raw)
+	}
+	id1 := int64(p1["id"].(float64))
+	_, p2, _ := apiJSON(t, srv.Config.Handler, "POST", "/api/prompts", cookie, "", map[string]any{"title": "另一条", "user_prompt": "其它"})
+	_ = p2
+	var sawBoundSystem atomic.Bool
+	fake := fakeLLMServer(t, func(body map[string]any, callIndex int) string {
+		msgs := body["messages"].([]any)
+		if sys, ok := msgs[0].(map[string]any); ok {
+			if content, ok := sys["content"].(string); ok && strings.Contains(content, fmt.Sprintf("绑定到提示词 id=%d", id1)) {
+				sawBoundSystem.Store(true)
+			}
+		}
+		last := msgs[len(msgs)-1].(map[string]any)
+		if last["role"] == "tool" {
+			return sseChunk(map[string]any{"content": "已按要求修改标题。"}, "stop") + "data: [DONE]\n\n"
+		}
+		args, _ := json.Marshal(map[string]any{"id": id1, "title": "AI 修改后的标题"})
+		return sseChunk(map[string]any{
+			"tool_calls": []map[string]any{{"index": 0, "id": "call_upd_1", "type": "function", "function": map[string]any{"name": "prompt_update", "arguments": string(args)}}},
+		}, "tool_calls") + "data: [DONE]\n\n"
+	})
+	code, _, raw := apiJSON(t, srv.Config.Handler, "PUT", "/api/llm/config", cookie, "", map[string]any{
+		"base_url": fake.URL + "/v1", "api_key": "sk-test", "model": "fake-model",
+	})
+	if code != 200 {
+		t.Fatalf("save llm config: %d %s", code, raw)
+	}
+	body, _ := json.Marshal(map[string]any{"message": "把标题改简洁一点", "prompt_id": id1})
+	req := httptest.NewRequest("POST", "/api/llm/chat", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Cookie", "pm_sid="+cookie)
+	rec := httptest.NewRecorder()
+	srv.Config.Handler.ServeHTTP(rec, req)
+	stream := rec.Body.String()
+	if strings.Contains(stream, "event: error") || !strings.Contains(stream, "已按要求修改标题") {
+		t.Fatalf("targeted chat stream failed:\n%s", stream)
+	}
+	if !sawBoundSystem.Load() {
+		t.Fatal("system prompt did not include bound prompt context")
+	}
+	// Prompt #1 updated, no extra prompt created.
+	_, list1, _ := apiJSON(t, srv.Config.Handler, "GET", "/api/prompts", cookie, "", nil)
+	if len(list1["items"].([]any)) != 2 {
+		t.Fatalf("prompt count changed unexpectedly: %s", list1["items"])
+	}
+	updated, _ := a.getPrompt(id1)
+	if updated == nil || updated.Title != "AI 修改后的标题" || updated.UserPrompt != "原始内容" {
+		t.Fatalf("prompt update wrong: %+v", updated)
+	}
+	// Conversations are scoped to the prompt.
+	_, conv1, raw := apiJSON(t, srv.Config.Handler, "GET", fmt.Sprintf("/api/llm/conversations?prompt_id=%d", id1), cookie, "", nil)
+	items1 := conv1["items"].([]any)
+	if len(items1) != 1 {
+		t.Fatalf("expected 1 conversation for prompt 1: %s", raw)
+	}
+	first := items1[0].(map[string]any)
+	if int(first["prompt_id"].(float64)) != int(id1) || first["prompt_title"] != "AI 修改后的标题" {
+		t.Fatalf("conversation not bound correctly: %s", raw)
+	}
+	_, conv2, _ := apiJSON(t, srv.Config.Handler, "GET", fmt.Sprintf("/api/llm/conversations?prompt_id=%d", int64(p2["id"].(float64))), cookie, "", nil)
+	if len(conv2["items"].([]any)) != 0 {
+		t.Fatalf("conversation leaked to another prompt: %s", raw)
+	}
+}
+
+func TestMultiplePendingActionsAwaitAllConfirmations(t *testing.T) {
+	a := newTestApp(t)
+	cookie := a.testSession(t)
+	srv := httptest.NewServer(a)
+	defer srv.Close()
+	_, p1, _ := apiJSON(t, srv.Config.Handler, "POST", "/api/prompts", cookie, "", map[string]any{"title": "待删除1"})
+	_, p2, _ := apiJSON(t, srv.Config.Handler, "POST", "/api/prompts", cookie, "", map[string]any{"title": "待删除2"})
+	id1, id2 := int64(p1["id"].(float64)), int64(p2["id"].(float64))
+	var calls atomic.Int64
+	fake := fakeLLMServer(t, func(body map[string]any, callIndex int) string {
+		calls.Add(1)
+		msgs := body["messages"].([]any)
+		last := msgs[len(msgs)-1].(map[string]any)
+		if last["role"] == "tool" {
+			// All tool results must be present before the model continues.
+			return sseChunk(map[string]any{"content": "全部删除完成"}, "stop") + "data: [DONE]\n\n"
+		}
+		a1, _ := json.Marshal(map[string]any{"id": id1})
+		a2, _ := json.Marshal(map[string]any{"id": id2})
+		return sseChunk(map[string]any{
+			"tool_calls": []map[string]any{
+				{"index": 0, "id": "call_a1", "type": "function", "function": map[string]any{"name": "prompt_delete", "arguments": string(a1)}},
+				{"index": 1, "id": "call_a2", "type": "function", "function": map[string]any{"name": "prompt_delete", "arguments": string(a2)}},
+			},
+		}, "tool_calls") + "data: [DONE]\n\n"
+	})
+	_, _, _ = apiJSON(t, srv.Config.Handler, "PUT", "/api/llm/config", cookie, "", map[string]any{"base_url": fake.URL + "/v1", "api_key": "sk-test", "model": "fake"})
+	body, _ := json.Marshal(map[string]any{"message": "删除这两条"})
+	req := httptest.NewRequest("POST", "/api/llm/chat", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Cookie", "pm_sid="+cookie)
+	rec := httptest.NewRecorder()
+	srv.Config.Handler.ServeHTTP(rec, req)
+	stream := rec.Body.String()
+	if strings.Count(stream, "event: confirm_required") != 2 {
+		t.Fatalf("expected 2 confirmations:\n%s", stream)
+	}
+	// Extract conversation id and action ids from stream.
+	var convID string
+	var actionIDs []string
+	for _, line := range strings.Split(stream, "\n") {
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		var data map[string]any
+		if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &data) != nil {
+			continue
+		}
+		if v, ok := data["conversation_id"].(string); ok {
+			convID = v
+		}
+		if v, ok := data["action_id"].(string); ok {
+			actionIDs = append(actionIDs, v)
+		}
+	}
+	if convID == "" || len(actionIDs) != 2 {
+		t.Fatalf("missing ids: conv=%q actions=%v", convID, actionIDs)
+	}
+	_, msgs, _ := apiJSON(t, srv.Config.Handler, "GET", "/api/llm/conversations/"+convID+"/messages", cookie, "", nil)
+	if len(msgs["pending_actions"].([]any)) != 2 {
+		t.Fatalf("expected 2 pending_actions: %s", fmt.Sprint(msgs["pending_actions"]))
+	}
+	// Approve the first: the model must NOT be called yet while another action is pending.
+	req = httptest.NewRequest("POST", "/api/llm/actions/"+actionIDs[0]+"/approve", bytes.NewReader([]byte("{}")))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Cookie", "pm_sid="+cookie)
+	rec = httptest.NewRecorder()
+	srv.Config.Handler.ServeHTTP(rec, req)
+	stream = rec.Body.String()
+	if !strings.Contains(stream, "event: waiting") || strings.Contains(stream, "全部删除完成") {
+		t.Fatalf("should wait for second confirmation:\n%s", stream)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("model called too early: %d", calls.Load())
+	}
+	if p, _ := a.getPrompt(id1); p != nil {
+		t.Fatal("first prompt should be deleted")
+	}
+	if p, _ := a.getPrompt(id2); p == nil {
+		t.Fatal("second prompt should remain before its confirmation")
+	}
+	// Approve the second: now the model resumes with both tool results.
+	req = httptest.NewRequest("POST", "/api/llm/actions/"+actionIDs[1]+"/approve", bytes.NewReader([]byte("{}")))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Cookie", "pm_sid="+cookie)
+	rec = httptest.NewRecorder()
+	srv.Config.Handler.ServeHTTP(rec, req)
+	stream = rec.Body.String()
+	if !strings.Contains(stream, "全部删除完成") {
+		t.Fatalf("final answer missing:\n%s", stream)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("model call count expected 2 got %d", calls.Load())
+	}
+	if p, _ := a.getPrompt(id2); p != nil {
+		t.Fatal("second prompt should be deleted after approval")
+	}
 }

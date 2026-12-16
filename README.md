@@ -77,6 +77,8 @@ DATA_DIR=./data PORT=8767 ./dist/promptmanager serve
 ### 对话式管理
 
 - 在「模型配置」保存任意 OpenAI 兼容服务（`/chat/completions`，支持流式与 Function Calling）。
+- **针对提示词直接对话**：在详情面板、卡片、表格行或编辑器中点击「AI 修改」，直接进入绑定该提示词的对话——无需再告诉模型要改哪一条；对话记录按提示词隔离，可创建多个会话并随时切换。
+- 破坏性操作（删除、回滚等）在刷新页面后仍保留确认卡片；多个待确认操作会全部处理完才继续调用模型；AI 修改提示词/标签/文件夹后主工作区自动刷新。
 - 示例：
   - “新建一个代码审查提示词，包含 language 和 code 两个变量”
   - “给标题包含「测试」的提示词加上 demo 标签，并移到测试文件夹”
@@ -118,7 +120,7 @@ promptmanager version
 ## 从 1.x 升级
 
 1. 备份 `DATA_DIR/pm.db`（建议连同 `-wal` / `-shm` 或先导出 JSON）。
-2. 停旧服务，使用新 Go 镜像/二进制指向同一 `DATA_DIR` 启动；服务启动时自动迁移到 schema v8（新增 `llm_*` 表）。
+2. 停旧服务，使用新 Go 镜像/二进制指向同一 `DATA_DIR` 启动；服务启动时自动迁移到 schema v9（新增 `llm_*` 表与对话绑定提示词的 `prompt_id`）。
 3. 原有管理员用户名口令、会话、API Token（含 `token_enc` 密文）、文件夹/标签/提示词/版本、同步配置保持不变。
 4. 旧 `node bin/pm.mjs ...` 命令替换为 `promptmanager ...`；旧 Node 服务不再需要。
 

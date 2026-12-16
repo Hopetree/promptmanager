@@ -52,10 +52,12 @@ type llmMessage struct {
 }
 
 type llmConversation struct {
-	ID        string `json:"id"`
-	Title     string `json:"title"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	ID          string  `json:"id"`
+	Title       string  `json:"title"`
+	CreatedAt   string  `json:"created_at"`
+	UpdatedAt   string  `json:"updated_at"`
+	PromptID    *int64  `json:"prompt_id"`
+	PromptTitle *string `json:"prompt_title,omitempty"`
 }
 
 type llmPendingAction struct {
@@ -309,8 +311,16 @@ func (a *App) appendLLMMessage(convID, role, content string, toolCalls []llmTool
 	return res.LastInsertId()
 }
 
-func (a *App) listLLMConversations() ([]llmConversation, error) {
-	rows, err := a.db.Query(`SELECT id, title, created_at, updated_at FROM llm_conversations ORDER BY updated_at DESC`)
+func (a *App) listLLMConversations(promptID *int64) ([]llmConversation, error) {
+	query := `SELECT c.id, c.title, c.created_at, c.updated_at, c.prompt_id, p.title
+		FROM llm_conversations c LEFT JOIN prompts p ON p.id = c.prompt_id`
+	args := []any{}
+	if promptID != nil {
+		query += ` WHERE c.prompt_id = ?`
+		args = append(args, *promptID)
+	}
+	query += ` ORDER BY c.updated_at DESC`
+	rows, err := a.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -318,23 +328,47 @@ func (a *App) listLLMConversations() ([]llmConversation, error) {
 	out := []llmConversation{}
 	for rows.Next() {
 		var c llmConversation
-		if rows.Scan(&c.ID, &c.Title, &c.CreatedAt, &c.UpdatedAt) == nil {
+		var pid sql.NullInt64
+		var ptitle sql.NullString
+		if rows.Scan(&c.ID, &c.Title, &c.CreatedAt, &c.UpdatedAt, &pid, &ptitle) == nil {
+			c.PromptID = nullInt(pid)
+			c.PromptTitle = nullStr(ptitle)
 			out = append(out, c)
 		}
 	}
 	return out, nil
 }
 
-func (a *App) createLLMConversation(title string) (llmConversation, error) {
+func (a *App) createLLMConversation(title string, promptID *int64) (llmConversation, error) {
 	now := nowIso()
+	var promptTitle *string
+	if promptID != nil {
+		p, err := a.getPrompt(*promptID)
+		if err != nil {
+			return llmConversation{}, err
+		}
+		if p == nil {
+			return llmConversation{}, notFound()
+		}
+		t := p.Title
+		if strings.TrimSpace(t) == "" {
+			t = fmt.Sprintf("提示词 #%d", p.ID)
+		}
+		promptTitle = &t
+	}
 	if strings.TrimSpace(title) == "" {
-		title = "新对话"
+		if promptTitle != nil {
+			title = "修改「" + *promptTitle + "」"
+		} else {
+			title = "新对话"
+		}
 	}
 	if utf8.RuneCountInString(title) > 40 {
 		title = string([]rune(title)[:40]) + "…"
 	}
-	c := llmConversation{ID: "c_" + randomToken(12), Title: title, CreatedAt: now, UpdatedAt: now}
-	_, err := a.db.Exec(`INSERT INTO llm_conversations (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)`, c.ID, c.Title, c.CreatedAt, c.UpdatedAt)
+	c := llmConversation{ID: "c_" + randomToken(12), Title: title, CreatedAt: now, UpdatedAt: now, PromptID: promptID, PromptTitle: promptTitle}
+	_, err := a.db.Exec(`INSERT INTO llm_conversations (id, title, created_at, updated_at, prompt_id) VALUES (?, ?, ?, ?, ?)`,
+		c.ID, c.Title, c.CreatedAt, c.UpdatedAt, promptID)
 	return c, err
 }
 
@@ -516,12 +550,23 @@ func (a *App) callLLMStream(rec llmConfigRecord, messages []map[string]any, onDe
 	return result, nil
 }
 
-func chatMessagesPayload(history []llmMessage) []map[string]any {
+func (a *App) chatMessagesPayload(convID string) ([]map[string]any, error) {
+	history, err := a.loadLLMMessages(convID)
+	if err != nil {
+		return nil, err
+	}
+	system := "你是 PromptManager 的 AI 管理助手。你可以通过工具读取与管理提示词、文件夹、标签、版本和统计。先读取当前状态拿到准确 id，再执行修改；回答简洁、使用中文。破坏性操作会由系统弹出确认，尚未得到工具结果前不要声称操作已完成。"
+	var pid sql.NullInt64
+	var ptitle sql.NullString
+	if err := a.db.QueryRow(`SELECT c.prompt_id, p.title FROM llm_conversations c LEFT JOIN prompts p ON p.id = c.prompt_id WHERE c.id = ?`, convID).Scan(&pid, &ptitle); err == nil && pid.Valid {
+		title := ptitle.String
+		if strings.TrimSpace(title) == "" {
+			title = fmt.Sprintf("提示词 #%d", pid.Int64)
+		}
+		system += fmt.Sprintf(" 当前对话明确绑定到提示词 id=%d「%s」。用户的要求默认针对这条提示词：执行修改前先调用 prompt_get 读取它的最新内容，修改时调用 prompt_update 并传 id=%d，只修改需要改动的字段并保留其它内容；除非用户明确要求新建，否则不要另建一条。", pid.Int64, title, pid.Int64)
+	}
 	out := []map[string]any{}
-	out = append(out, map[string]any{
-		"role":    "system",
-		"content": "你是 PromptManager 的 AI 管理助手。你可以通过工具读取与管理提示词、文件夹、标签、版本和统计。先读取当前状态拿到准确 id，再执行修改；回答简洁、使用中文。破坏性操作会由系统弹出确认，尚未得到工具结果前不要声称操作已完成。",
-	})
+	out = append(out, map[string]any{"role": "system", "content": system})
 	for _, m := range history {
 		item := map[string]any{"role": m.Role, "content": m.Content}
 		if m.Role == "assistant" && len(m.ToolCalls) > 0 {
@@ -538,7 +583,7 @@ func chatMessagesPayload(history []llmMessage) []map[string]any {
 		}
 		out = append(out, item)
 	}
-	return out
+	return out, nil
 }
 
 func toolArgsFromString(raw string) map[string]any {
@@ -566,12 +611,11 @@ func parseArgs(raw string) map[string]any {
 // runAgentLoop streams model output, executes non-destructive tools, and pauses on destructive ones.
 func (a *App) runAgentLoop(w http.ResponseWriter, flusher http.Flusher, convID string, rec llmConfigRecord, principal Principal) {
 	for iteration := 0; iteration < 8; iteration++ {
-		history, err := a.loadLLMMessages(convID)
+		payload, err := a.chatMessagesPayload(convID)
 		if err != nil {
 			sseWrite(w, flusher, "error", map[string]any{"message": "读取会话失败：" + err.Error()})
 			return
 		}
-		payload := chatMessagesPayload(history)
 		res, err := a.callLLMStream(rec, payload, func(delta string) {
 			sseWrite(w, flusher, "delta", map[string]any{"text": delta})
 		}, nil)
@@ -620,7 +664,7 @@ func (a *App) runAgentLoop(w http.ResponseWriter, flusher http.Flusher, convID s
 					"description": tool.Description, "arguments": args,
 				})
 				paused = true
-				break
+				continue
 			}
 			sseWrite(w, flusher, "tool_start", map[string]any{"name": tool.Name, "title": tool.Title, "arguments": args})
 			out, err := a.callTool(principal, tool.Name, args)
@@ -658,6 +702,7 @@ func (a *App) handleLLMChat(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ConversationID string `json:"conversation_id"`
 		Message        string `json:"message"`
+		PromptID       *int64 `json:"prompt_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSONStatus(w, 400, map[string]any{"error": "invalid_body"})
@@ -670,8 +715,23 @@ func (a *App) handleLLMChat(w http.ResponseWriter, r *http.Request) {
 	}
 	convID := body.ConversationID
 	if convID == "" {
-		conv, err := a.createLLMConversation(body.Message)
+		title := body.Message
+		if body.PromptID != nil {
+			if p, err := a.getPrompt(*body.PromptID); err == nil && p != nil {
+				t := p.Title
+				if strings.TrimSpace(t) == "" {
+					t = fmt.Sprintf("提示词 #%d", p.ID)
+				}
+				title = t + "：" + body.Message
+			}
+		}
+		conv, err := a.createLLMConversation(title, body.PromptID)
 		if err != nil {
+			appErr := asAppError(err)
+			if appErr != nil && appErr.Status == 404 {
+				writeJSONStatus(w, 404, map[string]any{"error": "not_found"})
+				return
+			}
 			writeJSONStatus(w, 500, map[string]any{"error": "internal_error"})
 			return
 		}
@@ -733,10 +793,19 @@ func (a *App) handleLLMAction(w http.ResponseWriter, r *http.Request, actionID s
 	if principal == nil {
 		principal = &Principal{Kind: "session", Username: "admin", Channel: "session", Scope: "write"}
 	}
+	resume := func() {
+		var remaining int
+		_ = a.db.QueryRow(`SELECT COUNT(*) FROM llm_pending_actions WHERE conversation_id = ? AND status = 'pending'`, action.Conversation).Scan(&remaining)
+		if remaining > 0 {
+			sseWrite(w, flusher, "waiting", map[string]any{"pending": remaining})
+			return
+		}
+		a.runAgentLoop(w, flusher, action.Conversation, *rec, *principal)
+	}
 	if !approve {
 		_, _ = a.appendLLMMessage(action.Conversation, "tool", "用户拒绝执行该操作。请告知用户未做任何修改。", nil, action.ToolCallID, action.ToolName)
 		sseWrite(w, flusher, "tool_result", map[string]any{"name": action.ToolName, "ok": false, "rejected": true, "error": "用户拒绝执行"})
-		a.runAgentLoop(w, flusher, action.Conversation, *rec, *principal)
+		resume()
 		return
 	}
 	tool := a.findTool(action.ToolName)
@@ -744,7 +813,7 @@ func (a *App) handleLLMAction(w http.ResponseWriter, r *http.Request, actionID s
 		msg := "未知工具：" + action.ToolName
 		_, _ = a.appendLLMMessage(action.Conversation, "tool", msg, nil, action.ToolCallID, action.ToolName)
 		sseWrite(w, flusher, "tool_result", map[string]any{"name": action.ToolName, "ok": false, "error": msg})
-		a.runAgentLoop(w, flusher, action.Conversation, *rec, *principal)
+		resume()
 		return
 	}
 	args := parseArgs(action.Arguments)
@@ -766,7 +835,7 @@ func (a *App) handleLLMAction(w http.ResponseWriter, r *http.Request, actionID s
 		_, _ = a.appendLLMMessage(action.Conversation, "tool", string(raw), nil, action.ToolCallID, tool.Name)
 		sseWrite(w, flusher, "tool_result", map[string]any{"name": tool.Name, "ok": true, "result": out})
 	}
-	a.runAgentLoop(w, flusher, action.Conversation, *rec, *principal)
+	resume()
 }
 
 var _ = strconv.Itoa

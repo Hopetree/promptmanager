@@ -25,7 +25,7 @@ import {
 } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, describeError, streamSSE } from '../api';
-import type { LLMConversation, LLMMessage } from '../types';
+import type { LLMConversation, LLMMessage, PendingLLMAction } from '../types';
 
 interface ChatItem {
   key: string;
@@ -46,9 +46,25 @@ interface ChatItem {
 interface ChatPanelProps {
   onUnauthorized: () => void;
   onOpenModelConfig?: () => void;
+  /** 提示词、文件夹、标签等数据被 AI 工具修改后通知外层刷新 */
+  onDataChanged?: () => void;
+  /** 绑定的提示词 id（从某条提示词直接进入修改对话时传入） */
+  promptId?: number;
+  promptTitle?: string;
   /** 聊天区域高度（例如 'calc(100vh - 220px)'） */
   height?: number | string;
 }
+
+const READ_ONLY_TOOLS = new Set([
+  'prompt_search',
+  'prompt_get',
+  'prompt_render',
+  'prompt_versions',
+  'prompt_version_diff',
+  'folder_list',
+  'tag_list',
+  'usage_summary',
+]);
 
 function pretty(value: unknown): string {
   try {
@@ -62,13 +78,85 @@ function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
 }
 
-export default function ChatPanel({ onUnauthorized, onOpenModelConfig, height = 560 }: ChatPanelProps) {
+function tryParseJson(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function parseToolArgs(raw: unknown): unknown {
+  if (typeof raw === 'string') return tryParseJson(raw);
+  return raw;
+}
+
+function historyFromMessages(messages: LLMMessage[], pending: PendingLLMAction[], nextKey: () => string): ChatItem[] {
+  const items: ChatItem[] = [];
+  const calls = new Map<string, { name: string; args: unknown }>();
+  for (const message of messages) {
+    if (message.role === 'user' && message.content.trim() !== '') {
+      items.push({ key: nextKey(), kind: 'user', text: message.content });
+    } else if (message.role === 'assistant') {
+      if (message.content.trim() !== '') {
+        items.push({ key: nextKey(), kind: 'assistant', text: message.content, closed: true });
+      }
+      if (Array.isArray(message.tool_calls)) {
+        for (const rawCall of message.tool_calls) {
+          const call = asRecord(rawCall);
+          const fn = asRecord(call['function']);
+          const id = typeof call['id'] === 'string' ? call['id'] : '';
+          const name = typeof fn['name'] === 'string' ? fn['name'] : 'tool';
+          if (id !== '') calls.set(id, { name, args: parseToolArgs(fn['arguments']) });
+        }
+      }
+    } else if (message.role === 'tool') {
+      const call = calls.get(message.tool_call_id ?? '');
+      const name = message.name !== undefined && message.name !== '' ? message.name : (call?.name ?? 'tool');
+      const parsed = tryParseJson(message.content);
+      const ok = typeof parsed !== 'string';
+      items.push({
+        key: nextKey(),
+        kind: 'tool',
+        text: '',
+        toolName: name,
+        toolArgs: call?.args,
+        toolResult: parsed,
+        running: false,
+        ok,
+      });
+    }
+  }
+  for (const action of pending) {
+    items.push({
+      key: nextKey(),
+      kind: 'confirm',
+      text: '',
+      actionId: action.action_id,
+      toolName: action.tool_name,
+      toolTitle: action.title,
+      description: action.description,
+      toolArgs: action.arguments,
+      actionStatus: 'pending',
+    });
+  }
+  return items;
+}
+
+export default function ChatPanel({
+  onUnauthorized,
+  onOpenModelConfig,
+  onDataChanged,
+  promptId,
+  promptTitle,
+  height = 560,
+}: ChatPanelProps) {
   const { message } = AntdApp.useApp();
   const keyRef = useRef(0);
-  const nextKey = (): string => {
+  const nextKey = useCallback((): string => {
     keyRef.current += 1;
     return `k${String(keyRef.current)}`;
-  };
+  }, []);
   const [conversations, setConversations] = useState<LLMConversation[]>([]);
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [items, setItems] = useState<ChatItem[]>([]);
@@ -78,6 +166,8 @@ export default function ChatPanel({ onUnauthorized, onOpenModelConfig, height = 
   const [configOk, setConfigOk] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const dataChangedRef = useRef(onDataChanged);
+  dataChangedRef.current = onDataChanged;
 
   const handleError = useCallback(
     (caught: unknown): void => {
@@ -92,14 +182,33 @@ export default function ChatPanel({ onUnauthorized, onOpenModelConfig, height = 
     [message, onUnauthorized],
   );
 
-  const refreshConversations = useCallback(async (): Promise<void> => {
+  const loadConversation = useCallback(
+    async (id: string): Promise<void> => {
+      setCurrentId(id);
+      setLoadingHistory(true);
+      setError(null);
+      try {
+        const result = await api.llmMessages(id);
+        setItems(historyFromMessages(result.items, result.pending_actions ?? [], nextKey));
+      } catch (caught) {
+        handleError(caught);
+      } finally {
+        setLoadingHistory(false);
+      }
+    },
+    [handleError, nextKey],
+  );
+
+  const refreshConversations = useCallback(async (): Promise<LLMConversation[]> => {
     try {
-      const result = await api.llmConversations();
+      const result = await api.llmConversations(promptId);
       setConversations(result.items);
+      return result.items;
     } catch (caught) {
       handleError(caught);
+      return [];
     }
-  }, [handleError]);
+  }, [handleError, promptId]);
 
   useEffect(() => {
     void (async () => {
@@ -111,140 +220,172 @@ export default function ChatPanel({ onUnauthorized, onOpenModelConfig, height = 
         setConfigOk(false);
       }
     })();
-    void refreshConversations();
-  }, [onUnauthorized, refreshConversations]);
+  }, [onUnauthorized]);
+
+  // Load conversations (scoped to prompt when promptId is provided); open the latest one automatically.
+  useEffect(() => {
+    let alive = true;
+    setCurrentId(null);
+    setItems([]);
+    setError(null);
+    void (async () => {
+      try {
+        const result = await api.llmConversations(promptId);
+        if (!alive) return;
+        setConversations(result.items);
+        const latest = result.items[0];
+        if (promptId !== undefined && latest !== undefined) {
+          await loadConversation(latest.id);
+        }
+      } catch (caught) {
+        if (alive) handleError(caught);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [promptId, handleError, loadConversation]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [items]);
 
-  const loadConversation = useCallback(
-    async (id: string): Promise<void> => {
-      setCurrentId(id);
-      setLoadingHistory(true);
-      setError(null);
-      try {
-        const result = await api.llmMessages(id);
-        const next: ChatItem[] = [];
-        for (const item of result.items as LLMMessage[]) {
-          if (item.role === 'user' && item.content !== '') {
-            next.push({ key: nextKey(), kind: 'user', text: item.content });
-          } else if (item.role === 'assistant' && item.content !== '') {
-            next.push({ key: nextKey(), kind: 'assistant', text: item.content, closed: true });
-          }
-        }
-        setItems(next);
-      } catch (caught) {
-        handleError(caught);
-      } finally {
-        setLoadingHistory(false);
-      }
-    },
-    [handleError],
-  );
-
   const startNew = (): void => {
+    if (streaming) return;
     setCurrentId(null);
     setItems([]);
     setError(null);
   };
 
-  const applyEvent = useCallback((event: string, data: unknown): void => {
-    const body = asRecord(data);
-    if (event === 'meta' && typeof body['conversation_id'] === 'string') {
-      setCurrentId(body['conversation_id']);
-    } else if (event === 'delta' && typeof body['text'] === 'string') {
-      const text = body['text'];
-      setItems((prev) => {
-        const next = [...prev];
-        const last = next[next.length - 1];
-        if (last === undefined || last.kind !== 'assistant' || last.closed === true) {
-          next.push({ key: nextKey(), kind: 'assistant', text, closed: false });
-        } else {
-          next[next.length - 1] = { ...last, text: last.text + text };
-        }
-        return next;
-      });
-    } else if (event === 'tool_start') {
-      setItems((prev) => {
-        const next = prev.map((item) =>
-          item.kind === 'assistant' && item.closed !== true ? { ...item, closed: true } : item,
-        );
-        next.push({
-          key: nextKey(),
-          kind: 'tool',
-          text: '',
-          toolName: typeof body['name'] === 'string' ? body['name'] : 'tool',
-          toolTitle: typeof body['title'] === 'string' ? body['title'] : undefined,
-          toolArgs: body['arguments'],
-          running: true,
-        });
-        return next;
-      });
-    } else if (event === 'tool_result') {
-      setItems((prev) => {
-        const name = typeof body['name'] === 'string' ? body['name'] : '';
-        const next = [...prev];
-        for (let i = next.length - 1; i >= 0; i -= 1) {
-          const item = next[i];
-          if (item !== undefined && item.kind === 'tool' && item.running === true && item.toolName === name) {
-            next[i] = {
-              ...item,
-              running: false,
-              ok: body['ok'] === true,
-              toolResult: body['ok'] === true ? body['result'] : body['error'],
-            };
-            return next;
+  const applyEvent = useCallback(
+    (event: string, data: unknown): void => {
+      const body = asRecord(data);
+      if (event === 'meta' && typeof body['conversation_id'] === 'string') {
+        setCurrentId(body['conversation_id']);
+      } else if (event === 'delta' && typeof body['text'] === 'string') {
+        const text = body['text'];
+        const key = nextKey();
+        setItems((prev) => {
+          const next = [...prev];
+          const last = next[next.length - 1];
+          if (last === undefined || last.kind !== 'assistant' || last.closed === true) {
+            next.push({ key, kind: 'assistant', text, closed: false });
+          } else {
+            next[next.length - 1] = { ...last, text: last.text + text };
           }
+          return next;
+        });
+      } else if (event === 'tool_start') {
+        const key = nextKey();
+        setItems((prev) => {
+          const next = prev.map((item) =>
+            item.kind === 'assistant' && item.closed !== true ? { ...item, closed: true } : item,
+          );
+          next.push({
+            key,
+            kind: 'tool',
+            text: '',
+            toolName: typeof body['name'] === 'string' ? body['name'] : 'tool',
+            toolTitle: typeof body['title'] === 'string' ? body['title'] : undefined,
+            toolArgs: body['arguments'],
+            running: true,
+          });
+          return next;
+        });
+      } else if (event === 'tool_result') {
+        if (body['rejected'] === true) return;
+        const name = typeof body['name'] === 'string' ? body['name'] : '';
+        const ok = body['ok'] === true;
+        const key = nextKey();
+        setItems((prev) => {
+          const next = [...prev];
+          for (let i = next.length - 1; i >= 0; i -= 1) {
+            const item = next[i];
+            if (item !== undefined && item.kind === 'tool' && item.running === true && item.toolName === name) {
+              next[i] = {
+                ...item,
+                running: false,
+                ok,
+                toolResult: ok ? body['result'] : body['error'],
+              };
+              return next;
+            }
+          }
+          next.push({
+            key,
+            kind: 'tool',
+            text: '',
+            toolName: name || 'tool',
+            running: false,
+            ok,
+            toolResult: ok ? body['result'] : body['error'],
+          });
+          return next;
+        });
+        if (ok && name !== '' && !READ_ONLY_TOOLS.has(name)) {
+          dataChangedRef.current?.();
         }
-        next.push({
-          key: nextKey(),
-          kind: 'tool',
-          text: '',
-          toolName: name || 'tool',
-          running: false,
-          ok: body['ok'] === true,
-          toolResult: body['ok'] === true ? body['result'] : body['error'],
+      } else if (event === 'confirm_required') {
+        const key = nextKey();
+        setItems((prev) => {
+          const next = prev.map((item) =>
+            item.kind === 'assistant' && item.closed !== true ? { ...item, closed: true } : item,
+          );
+          next.push({
+            key,
+            kind: 'confirm',
+            text: '',
+            actionId: typeof body['action_id'] === 'string' ? body['action_id'] : '',
+            toolName: typeof body['tool_name'] === 'string' ? body['tool_name'] : 'tool',
+            toolTitle: typeof body['title'] === 'string' ? body['title'] : undefined,
+            description: typeof body['description'] === 'string' ? body['description'] : undefined,
+            toolArgs: body['arguments'],
+            actionStatus: 'pending',
+          });
+          return next;
         });
-        return next;
-      });
-    } else if (event === 'confirm_required') {
-      setItems((prev) => {
-        const next = prev.map((item) =>
-          item.kind === 'assistant' && item.closed !== true ? { ...item, closed: true } : item,
+      } else if (event === 'error') {
+        const msg = typeof body['message'] === 'string' ? body['message'] : '模型调用失败';
+        setError(msg);
+        const key = nextKey();
+        setItems((prev) =>
+          prev.map((item) => {
+            if (item.kind === 'assistant' && item.closed !== true) {
+              return { ...item, closed: true, text: item.text === '' ? '（生成失败，请查看下方错误信息）' : item.text };
+            }
+            return item;
+          }),
         );
-        next.push({
-          key: nextKey(),
-          kind: 'confirm',
-          text: '',
-          actionId: typeof body['action_id'] === 'string' ? body['action_id'] : '',
-          toolName: typeof body['tool_name'] === 'string' ? body['tool_name'] : 'tool',
-          toolTitle: typeof body['title'] === 'string' ? body['title'] : undefined,
-          description: typeof body['description'] === 'string' ? body['description'] : undefined,
-          toolArgs: body['arguments'],
-          actionStatus: 'pending',
-        });
-        return next;
-      });
-    } else if (event === 'error') {
-      const msg = typeof body['message'] === 'string' ? body['message'] : '模型调用失败';
-      setError(msg);
-    }
-  }, []);
+        void key;
+      } else if (event === 'waiting') {
+        // 还有其它待确认动作，后端暂不继续调用模型
+      }
+    },
+    [nextKey],
+  );
 
-  const send = async (): Promise<void> => {
-    const text = input.trim();
+  const send = async (overrideText?: string): Promise<void> => {
+    const text = (overrideText ?? input).trim();
     if (text === '' || streaming) return;
     setInput('');
     setError(null);
+    const userKey = nextKey();
+    const assistantKey = nextKey();
     setItems((prev) => [
       ...prev,
-      { key: nextKey(), kind: 'user', text },
-      { key: nextKey(), kind: 'assistant', text: '', closed: false },
+      { key: userKey, kind: 'user', text },
+      { key: assistantKey, kind: 'assistant', text: '', closed: false },
     ]);
     setStreaming(true);
     try {
-      await streamSSE('/api/llm/chat', { ...(currentId === null ? {} : { conversation_id: currentId }), message: text }, applyEvent);
+      await streamSSE(
+        '/api/llm/chat',
+        {
+          ...(currentId === null ? { ...(promptId === undefined ? {} : { prompt_id: promptId }) } : { conversation_id: currentId }),
+          message: text,
+        },
+        applyEvent,
+      );
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 401) {
         onUnauthorized();
@@ -273,9 +414,6 @@ export default function ChatPanel({ onUnauthorized, onOpenModelConfig, height = 
     } finally {
       setStreaming(false);
       await refreshConversations();
-      window.setTimeout(() => {
-        void refreshConversations();
-      }, 300);
     }
   };
 
@@ -293,9 +431,30 @@ export default function ChatPanel({ onUnauthorized, onOpenModelConfig, height = 
   };
 
   const titleOf = (id: string): string => conversations.find((item) => item.id === id)?.title ?? id;
+  const suggestions =
+    promptId === undefined
+      ? ['帮我创建一个代码审查提示词，包含 language 和 code 两个变量', '列出我最近更新过的提示词']
+      : ['优化这条提示词的表达，使它更清晰', '补充系统提示词，让输出更稳定', '精简用户提示词但保留关键要求', '给这条提示词添加合适的标签'];
 
   return (
     <Flex vertical gap={12} style={{ width: '100%' }}>
+      {promptId !== undefined && (
+        <Alert
+          type="info"
+          showIcon
+          icon={<RobotOutlined />}
+          message={
+            <Space size={6} wrap>
+              <span>正在针对提示词</span>
+              <Tag color="blue">#{promptId}</Tag>
+              <Typography.Text strong>{promptTitle === undefined || promptTitle === '' ? '(无标题)' : promptTitle}</Typography.Text>
+              <span>对话</span>
+            </Space>
+          }
+          description="对话只绑定并列出这条提示词的历史；AI 会先读取最新内容，再按你的要求修改，其它内容保持不变。"
+        />
+      )}
+
       {configOk === false && (
         <Alert
           type="warning"
@@ -316,9 +475,10 @@ export default function ChatPanel({ onUnauthorized, onOpenModelConfig, height = 
         <Select
           style={{ minWidth: 220, flex: '1 1 220px' }}
           value={currentId ?? ''}
-          placeholder="选择历史会话"
+          placeholder={promptId === undefined ? '选择历史会话' : '选择这条提示词的会话'}
+          disabled={streaming}
           options={[
-            ...(currentId === null ? [{ value: '', label: '新对话' }] : []),
+            ...(currentId === null ? [{ value: '', label: promptId === undefined ? '新对话' : '新对话（针对这条提示词）' }] : []),
             ...conversations.map((c) => ({ value: c.id, label: c.title })),
           ]}
           onChange={(value: string) => {
@@ -326,15 +486,20 @@ export default function ChatPanel({ onUnauthorized, onOpenModelConfig, height = 
             else void loadConversation(value);
           }}
         />
-        <Button icon={<PlusOutlined />} onClick={startNew} disabled={streaming}>
+        <Button icon={<PlusOutlined />} onClick={startNew} disabled={streaming || currentId === null}>
           新对话
         </Button>
-        <Popconfirm title="删除当前会话？" onConfirm={() => void removeCurrent()} disabled={currentId === null}>
+        <Popconfirm
+          title="删除当前会话？"
+          description="该会话的消息记录会被删除，不影响已创建/修改的提示词。"
+          onConfirm={() => void removeCurrent()}
+          disabled={currentId === null || streaming}
+        >
           <Button icon={<DeleteOutlined />} danger disabled={currentId === null || streaming}>
             删除会话
           </Button>
         </Popconfirm>
-        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        <Typography.Text type="secondary" style={{ fontSize: 12 }} ellipsis>
           {currentId === null ? '' : titleOf(currentId)}
         </Typography.Text>
       </Flex>
@@ -353,17 +518,28 @@ export default function ChatPanel({ onUnauthorized, onOpenModelConfig, height = 
               </Space>
             </Flex>
           ) : items.length === 0 ? (
-            <Empty
-              image={<RobotOutlined style={{ fontSize: 40, opacity: 0.6 }} />}
-              description={
-                <Space direction="vertical" size={4}>
-                  <Typography.Text>用自然语言管理提示词</Typography.Text>
-                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    例如：「帮我新建一个代码审查提示词，包含语言和代码两个变量」「把标题为测试提示词的条目加上标签 demo」
-                  </Typography.Text>
-                </Space>
-              }
-            />
+            <Flex vertical align="center" justify="center" gap={12} style={{ height: '100%', padding: 12 }}>
+              <Empty
+                image={<RobotOutlined style={{ fontSize: 40, opacity: 0.6 }} />}
+                description={
+                  <Space direction="vertical" size={4}>
+                    <Typography.Text>
+                      {promptId === undefined ? '用自然语言管理提示词' : '直接描述你想怎么修改这条提示词'}
+                    </Typography.Text>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      无需说明是哪一条：当前对话已绑定到这条提示词，直接说修改要求即可。
+                    </Typography.Text>
+                  </Space>
+                }
+              />
+              <Flex gap={8} wrap justify="center">
+                {suggestions.map((text) => (
+                  <Button key={text} size="small" onClick={() => setInput(text)}>
+                    {text}
+                  </Button>
+                ))}
+              </Flex>
+            </Flex>
           ) : (
             <Flex vertical gap={12}>
               {items.map((item) => {
@@ -422,7 +598,8 @@ export default function ChatPanel({ onUnauthorized, onOpenModelConfig, height = 
                         <Space size={6}>
                           <ToolOutlined />
                           <Typography.Text style={{ fontSize: 12 }}>
-                            {item.toolTitle ?? '工具调用'} · <span className="pm-mono">{item.toolName ?? ''}</span>
+                            {item.toolTitle === undefined ? '工具调用' : item.toolTitle} ·{' '}
+                            <span className="pm-mono">{item.toolName ?? ''}</span>
                           </Typography.Text>
                         </Space>
                       }
@@ -476,7 +653,9 @@ export default function ChatPanel({ onUnauthorized, onOpenModelConfig, height = 
                   >
                     <Space direction="vertical" size={8} style={{ width: '100%' }}>
                       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                        {item.description ?? '该操作具有破坏性，需要你的确认后才会执行。'}
+                        {item.description === undefined || item.description === ''
+                          ? '该操作具有破坏性，需要你的确认后才会执行。'
+                          : item.description}
                       </Typography.Text>
                       <pre className="pm-mono" style={{ margin: 0, fontSize: 11, maxHeight: 140, overflow: 'auto' }}>
                         {pretty(item.toolArgs)}
@@ -513,7 +692,11 @@ export default function ChatPanel({ onUnauthorized, onOpenModelConfig, height = 
             <Input.TextArea
               value={input}
               onChange={(event) => setInput(event.target.value)}
-              placeholder="描述你想对提示词/文件夹/标签做什么…（Enter 发送，Shift+Enter 换行）"
+              placeholder={
+                promptId === undefined
+                  ? '描述你想对提示词/文件夹/标签做什么…（Enter 发送，Shift+Enter 换行）'
+                  : '直接说想怎么改这条提示词…（Enter 发送，Shift+Enter 换行）'
+              }
               autoSize={{ minRows: 1, maxRows: 5 }}
               disabled={streaming}
               onPressEnter={(event) => {

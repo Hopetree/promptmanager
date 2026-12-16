@@ -4,6 +4,7 @@ import {
   DeleteOutlined,
   CompressOutlined,
   ExpandOutlined,
+  RobotOutlined,
   SaveOutlined,
 } from '@ant-design/icons';
 import {
@@ -54,6 +55,8 @@ interface PromptEditorProps {
   onDeleted: (id: number) => void;
   /** 复制一段文本（编辑器内直接复制，不必先打开变量面板） */
   onCopyText: (text: string, label: string) => void;
+  /** 直接进入针对这条提示词的 AI 修改对话 */
+  onAiEdit?: (prompt: Prompt) => void;
   onUnauthorized: () => void;
   /** FR-62：全屏态（状态由 Workspace 持有，便于 Esc 与外壳隐藏统一处理） */
   fullscreen: boolean;
@@ -90,6 +93,7 @@ export default function PromptEditor({
   onSaved,
   onDeleted,
   onCopyText,
+  onAiEdit,
   onUnauthorized,
   fullscreen,
   onToggleFullscreen,
@@ -354,6 +358,16 @@ export default function PromptEditor({
                 {isNew ? '新建 prompt' : prompt.title === '' ? '(无标题)' : prompt.title}
               </Typography.Title>
               <Space size={8} style={{ marginLeft: 'auto' }}>
+                {!isNew && onAiEdit !== undefined && (
+                  <Button
+                    size="small"
+                    icon={<RobotOutlined />}
+                    onClick={() => onAiEdit({ ...prompt, ...form.getFieldsValue(), folder_id: form.getFieldValue('folder_id') })}
+                    data-testid="editor-ai"
+                  >
+                    AI 修改
+                  </Button>
+                )}
                 {/* FR-63：与详情面 pm-detail-fullscreen 同款（同 Button 类型/尺寸、同图标、同文案），
                     位置在编辑器工具栏里（与 删除 / 保存 同排；上一排是 返回）。 */}
                 <Button

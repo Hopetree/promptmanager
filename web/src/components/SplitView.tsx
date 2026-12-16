@@ -30,6 +30,8 @@ interface SplitViewProps {
   onCopy: (prompt: Prompt) => void;
   onDelete: (prompt: Prompt) => void;
   onEdit: (prompt: Prompt) => void;
+  /** 直接进入针对这条提示词的 AI 修改对话 */
+  onAiEdit: (prompt: Prompt) => void;
   /** 右栏详情面的「去编辑」：来源是**详情**（FR-55 返回详情） */
   onEditDetail: (prompt: Prompt) => void;
   onReload: (prompt: Prompt) => void;
@@ -69,6 +71,7 @@ export default function SplitView({
   onCopy,
   onDelete,
   onEdit,
+  onAiEdit,
   onEditDetail,
   onReload,
   onUnauthorized,
@@ -173,6 +176,7 @@ export default function SplitView({
               onCopy={onCopy}
               onDelete={onDelete}
               onEdit={onEditDetail}
+              onAiEdit={onAiEdit}
               onReload={onReload}
               onUnauthorized={onUnauthorized}
               onToggleFavorite={onToggleFavorite}
