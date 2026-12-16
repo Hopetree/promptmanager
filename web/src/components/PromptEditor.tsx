@@ -226,19 +226,19 @@ export default function PromptEditor({
         <Form.Item
           name="change_note"
           style={{ marginBottom: 12 }}
-          label="版本修改备注（随本次保存的新版本一并保存）"
+          label="版本修改备注（≤30 字，随本次保存的新版本一并保存）"
           rules={
             isNew
-              ? [{ max: 200, message: '请简短说明，不超过 200 字' }]
+              ? [{ max: 30, message: '请简短说明，不超过 30 字' }]
               : [
                   { required: true, whitespace: true, message: '请用一句话说明本次主要改了什么' },
-                  { max: 200, message: '请简短说明，不超过 200 字' },
+                  { max: 30, message: '请简短说明，不超过 30 字' },
                 ]
           }
-          extra="简短明了，记录本次主要改什么，例如：补充安全审查维度 / 精简输出格式"
+          extra="简短明了（最多 30 字），记录本次主要改什么，例如：补充安全审查维度 / 精简输出格式"
         >
           <Input
-            maxLength={200}
+            maxLength={30}
             showCount
             placeholder={isNew ? '留空自动记为「初始版本」，也可填写用途' : '例如：补充安全审查维度'}
             data-testid="editor-change-note"

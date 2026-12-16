@@ -633,7 +633,7 @@ func TestVersionChangeNoteTravelsWithVersion(t *testing.T) {
 	srv := httptest.NewServer(a)
 	defer srv.Close()
 	// Too-long note rejected.
-	longNote := strings.Repeat("改", 201)
+	longNote := strings.Repeat("改", 31)
 	code, _, _ := apiJSON(t, srv.Config.Handler, "POST", "/api/prompts", cookie, "", map[string]any{"title": "x", "user_prompt": "y", "change_note": longNote})
 	if code != 400 {
 		t.Fatalf("long change_note should be 400, got %d", code)

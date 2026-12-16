@@ -165,8 +165,8 @@ func parsePromptInput(raw map[string]json.RawMessage) (PromptInput, error) {
 			if err := json.Unmarshal(value, &note); err != nil {
 				return in, invalidBody(map[string]any{"path": "change_note", "message": "必须是字符串"})
 			}
-			if utf8.RuneCountInString(note) > 200 {
-				return in, invalidBody(map[string]any{"path": "change_note", "message": "版本备注不能超过 200 字符（建议一句话说明）"})
+			if utf8.RuneCountInString(note) > 30 {
+				return in, invalidBody(map[string]any{"path": "change_note", "message": "版本备注不能超过 30 字（请简短说明本次改了什么）"})
 			}
 			in.ChangeNote = &note
 		default:
