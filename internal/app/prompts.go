@@ -51,9 +51,10 @@ type PromptListResult struct {
 }
 
 type VersionSummary struct {
-	VersionNo int    `json:"version_no"`
-	CreatedAt string `json:"created_at"`
-	Title     string `json:"title"`
+	VersionNo  int    `json:"version_no"`
+	CreatedAt  string `json:"created_at"`
+	Title      string `json:"title"`
+	ChangeNote string `json:"change_note"`
 }
 
 type PromptInput struct {
@@ -65,6 +66,7 @@ type PromptInput struct {
 	TagsSet     bool
 	Tags        []string
 	Favorite    *bool
+	ChangeNote  *string
 }
 
 type ListParams struct {
@@ -75,6 +77,17 @@ type ListParams struct {
 	Sort     string
 	Limit    int
 	Offset   int
+}
+
+func changeNoteFromInput(in PromptInput, fallback string) string {
+	if in.ChangeNote == nil {
+		return fallback
+	}
+	note := strings.TrimSpace(*in.ChangeNote)
+	if note == "" {
+		return fallback
+	}
+	return note
 }
 
 func trimPtr(s *string) string {
@@ -147,6 +160,15 @@ func parsePromptInput(raw map[string]json.RawMessage) (PromptInput, error) {
 				return in, invalidBody(map[string]any{"path": "favorite", "message": "必须是布尔值"})
 			}
 			in.Favorite = &b
+		case "change_note":
+			var note string
+			if err := json.Unmarshal(value, &note); err != nil {
+				return in, invalidBody(map[string]any{"path": "change_note", "message": "必须是字符串"})
+			}
+			if utf8.RuneCountInString(note) > 200 {
+				return in, invalidBody(map[string]any{"path": "change_note", "message": "版本备注不能超过 200 字符（建议一句话说明）"})
+			}
+			in.ChangeNote = &note
 		default:
 			return in, invalidBody(map[string]any{"path": key, "message": "不允许的字段"})
 		}
@@ -384,8 +406,9 @@ func (a *App) createPrompt(in PromptInput) (Prompt, error) {
 		return Prompt{}, mapConstraintErr(err)
 	}
 	id, _ := res.LastInsertId()
-	if _, err := tx.Exec(`INSERT INTO prompt_versions (prompt_id, version_no, title, user_prompt, system_prompt, notes, created_at)
-		VALUES (?, 1, ?, ?, ?, ?, ?)`, id, title, userPrompt, systemPrompt, notes, now); err != nil {
+	createNote := changeNoteFromInput(in, "初始版本")
+	if _, err := tx.Exec(`INSERT INTO prompt_versions (prompt_id, version_no, title, user_prompt, system_prompt, notes, change_note, created_at)
+		VALUES (?, 1, ?, ?, ?, ?, ?, ?)`, id, title, userPrompt, systemPrompt, notes, createNote, now); err != nil {
 		return Prompt{}, err
 	}
 	if in.TagsSet {
@@ -461,8 +484,9 @@ func (a *App) updatePrompt(id int64, in PromptInput) (Prompt, error) {
 		next.Title, next.UserPrompt, next.SystemPrompt, next.Notes, next.FolderID, fav, next.VersionNo, now, id); err != nil {
 		return Prompt{}, mapConstraintErr(err)
 	}
-	if _, err := tx.Exec(`INSERT INTO prompt_versions (prompt_id, version_no, title, user_prompt, system_prompt, notes, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`, id, next.VersionNo, next.Title, next.UserPrompt, next.SystemPrompt, next.Notes, now); err != nil {
+	updateNote := changeNoteFromInput(in, "更新提示词")
+	if _, err := tx.Exec(`INSERT INTO prompt_versions (prompt_id, version_no, title, user_prompt, system_prompt, notes, change_note, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, next.VersionNo, next.Title, next.UserPrompt, next.SystemPrompt, next.Notes, updateNote, now); err != nil {
 		return Prompt{}, err
 	}
 	if err := pruneVersions(tx, id); err != nil {
@@ -579,8 +603,12 @@ func (a *App) bulkPrompts(action string, ids []int64, folderIDSet bool, folderID
 					return nil, err
 				}
 			}
-			if _, err := tx.Exec(`INSERT INTO prompt_versions (prompt_id, version_no, title, user_prompt, system_prompt, notes, created_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?)`, id, r.version+1, r.title, r.user, r.system, r.notes, now); err != nil {
+			bulkNote := "批量收藏"
+			if action == "move" {
+				bulkNote = "批量移动"
+			}
+			if _, err := tx.Exec(`INSERT INTO prompt_versions (prompt_id, version_no, title, user_prompt, system_prompt, notes, change_note, created_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, r.version+1, r.title, r.user, r.system, r.notes, bulkNote, now); err != nil {
 				return nil, err
 			}
 			if err := pruneVersions(tx, id); err != nil {
@@ -688,7 +716,7 @@ func (a *App) listVersions(promptID int64) ([]VersionSummary, error) {
 	if p, _ := a.getPrompt(promptID); p == nil {
 		return nil, notFound()
 	}
-	rows, err := a.db.Query(`SELECT version_no, created_at, title FROM prompt_versions WHERE prompt_id = ? ORDER BY version_no ASC`, promptID)
+	rows, err := a.db.Query(`SELECT version_no, created_at, title, change_note FROM prompt_versions WHERE prompt_id = ? ORDER BY version_no ASC`, promptID)
 	if err != nil {
 		return nil, err
 	}
@@ -696,7 +724,7 @@ func (a *App) listVersions(promptID int64) ([]VersionSummary, error) {
 	out := []VersionSummary{}
 	for rows.Next() {
 		var v VersionSummary
-		if rows.Scan(&v.VersionNo, &v.CreatedAt, &v.Title) == nil {
+		if rows.Scan(&v.VersionNo, &v.CreatedAt, &v.Title, &v.ChangeNote) == nil {
 			out = append(out, v)
 		}
 	}
@@ -779,8 +807,8 @@ func (a *App) rollbackToVersion(promptID int64, versionNo int) (Prompt, error) {
 		snap.title, snap.userPrompt, snap.notes, next, now, promptID); err != nil {
 		return Prompt{}, err
 	}
-	if _, err := tx.Exec(`INSERT INTO prompt_versions (prompt_id, version_no, title, user_prompt, system_prompt, notes, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`, promptID, next, snap.title, snap.userPrompt, snap.systemPrompt, snap.notes, now); err != nil {
+	if _, err := tx.Exec(`INSERT INTO prompt_versions (prompt_id, version_no, title, user_prompt, system_prompt, notes, change_note, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, promptID, next, snap.title, snap.userPrompt, snap.systemPrompt, snap.notes, fmt.Sprintf("回滚到 v%d", versionNo), now); err != nil {
 		return Prompt{}, err
 	}
 	if err := pruneVersions(tx, promptID); err != nil {

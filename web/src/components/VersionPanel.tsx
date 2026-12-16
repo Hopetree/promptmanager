@@ -1,11 +1,10 @@
-import { HistoryOutlined, ReloadOutlined, SaveOutlined } from '@ant-design/icons';
+import { HistoryOutlined, ReloadOutlined } from '@ant-design/icons';
 import {
   App as AntdApp,
   Alert,
   Button,
   Empty,
   Flex,
-  Input,
   Popconfirm,
   Segmented,
   Select,
@@ -16,7 +15,7 @@ import {
   theme,
 } from 'antd';
 import type { TableProps } from 'antd';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, describeError } from '../api';
 import { formatDateTime } from '../pure';
 import type { VersionSummary } from '../types';
@@ -35,26 +34,6 @@ interface VersionPanelProps {
 
 type VersionView = 'table' | 'compare' | 'detail';
 
-/** 变更备注按「prompt+版本」存在本地（FR-41e 第 6 条允许的本地扩展；**不改 API 契约**）。 */
-const noteKey = (promptId: number, versionNo: number): string => `pm-vnote:${String(promptId)}:${String(versionNo)}`;
-
-function readNote(promptId: number, versionNo: number): string {
-  try {
-    return window.localStorage.getItem(noteKey(promptId, versionNo)) ?? '';
-  } catch {
-    return '';
-  }
-}
-
-function writeNote(promptId: number, versionNo: number, value: string): void {
-  try {
-    if (value === '') window.localStorage.removeItem(noteKey(promptId, versionNo));
-    else window.localStorage.setItem(noteKey(promptId, versionNo), value);
-  } catch {
-    /* 隐私模式忽略 */
-  }
-}
-
 /**
  * 版本历史（FR-7 + FR-41e 第 6 条）：**表格 / 对比版本 / 详情** 三个视图 + 可选**变更备注**。
  * 保留原有能力：版本列表、两版本 unified diff、回滚（生成新版本；FR-86 起最多保留最近 10 个版本）。
@@ -72,7 +51,6 @@ export default function VersionPanel({ promptId, refreshKey, onRollbackDone, onU
   const [diff, setDiff] = useState('');
   const [diffLoading, setDiffLoading] = useState(false);
   const [detailNo, setDetailNo] = useState<number | null>(null);
-  const [note, setNote] = useState('');
 
   const loadDiff = useCallback(
     async (fromValue: number | null, toValue: number | null) => {
@@ -137,10 +115,6 @@ export default function VersionPanel({ promptId, refreshKey, onRollbackDone, onU
     };
   }, [loadDiff, message, onUnauthorized, promptId, refreshKey]);
 
-  useEffect(() => {
-    if (detailNo !== null && promptId !== null) setNote(readNote(promptId, detailNo));
-  }, [detailNo, promptId]);
-
   const rollback = async (versionNo: number): Promise<void> => {
     if (promptId === null) return;
     try {
@@ -155,16 +129,6 @@ export default function VersionPanel({ promptId, refreshKey, onRollbackDone, onU
       message.error(describeError(error));
     }
   };
-
-  const notes = useMemo(() => {
-    const map = new Map<number, string>();
-    if (promptId === null) return map;
-    for (const version of versions) {
-      const value = readNote(promptId, version.version_no);
-      if (value !== '') map.set(version.version_no, value);
-    }
-    return map;
-  }, [promptId, versions]);
 
   const versionOptions = versions.map((version) => ({
     value: version.version_no,
@@ -184,17 +148,22 @@ export default function VersionPanel({ promptId, refreshKey, onRollbackDone, onU
       dataIndex: 'title',
       key: 'title',
       ellipsis: true,
-      render: (value: string, version) =>
-        notes.get(version.version_no) === undefined ? (
-          value
-        ) : (
-          <Space size={6}>
-            <span>{value}</span>
-            <Tag icon={<SaveOutlined />} data-testid={`pm-vnote-tag-${String(version.version_no)}`}>
-              备注
-            </Tag>
-          </Space>
-        ),
+    },
+    {
+      title: '修改备注',
+      dataIndex: 'change_note',
+      key: 'change_note',
+      width: 240,
+      ellipsis: true,
+      render: (value: string, version) => (
+        <Typography.Text
+          title={value}
+          data-testid={`pm-version-change-note-${String(version.version_no)}`}
+          style={{ fontSize: 12 }}
+        >
+          {value === '' ? '—' : value}
+        </Typography.Text>
+      ),
     },
     {
       title: '创建时间',
@@ -304,6 +273,12 @@ export default function VersionPanel({ promptId, refreshKey, onRollbackDone, onU
               查看 diff
             </Button>
           </Flex>
+          {from !== null && to !== null && (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              v{from}：{versions.find((version) => version.version_no === from)?.change_note || '—'} ｜ v{to}：
+              {versions.find((version) => version.version_no === to)?.change_note || '—'}
+            </Typography.Text>
+          )}
           <DiffView diff={diff} />
         </>
       )}
@@ -363,31 +338,10 @@ export default function VersionPanel({ promptId, refreshKey, onRollbackDone, onU
                 </Typography.Text>
               </Flex>
 
-              <div>
-                <Typography.Text style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 6 }}>
-                  变更备注（CHANGE NOTE · 仅本地保存，不改接口）
-                </Typography.Text>
-                <Flex gap={8}>
-                  <Input
-                    value={note}
-                    placeholder="例如：补充了回滚办法"
-                    onChange={(event) => setNote(event.target.value)}
-                    data-testid="pm-vnote-input"
-                  />
-                  <Button
-                    icon={<SaveOutlined />}
-                    data-testid="pm-vnote-save"
-                    onClick={() => {
-                      if (promptId === null) return;
-                      writeNote(promptId, detailVersion.version_no, note.trim());
-                      message.success('备注已保存（本地）');
-                      setVersions((list) => [...list]);
-                    }}
-                  >
-                    保存备注
-                  </Button>
-                </Flex>
-              </div>
+              <Typography.Text style={{ fontSize: 12 }} data-testid="pm-version-detail-change-note">
+                <Typography.Text strong>版本修改备注：</Typography.Text>
+                {detailVersion.change_note === '' ? '（无）' : detailVersion.change_note}
+              </Typography.Text>
 
               {previous === null ? null : (
                 <Button

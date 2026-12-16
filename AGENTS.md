@@ -4,12 +4,13 @@
 
 - **后端**：Go 1.26 单二进制（`cmd/promptmanager` + `internal/app`），标准库 `net/http` 路由，SQLite 使用 `modernc.org/sqlite`（纯 Go，WAL + FTS5 trigram）。
 - **前端**：React 19 + antd 6 + Vite，源码 `web/`；构建产物 `dist/web` 通过 `scripts/sync-web.mjs` 复制到 `internal/webdist/files` 并用 `go:embed` 内嵌。
-- **数据库**：`migrations/*.sql` 内嵌（`go:embed`），`schema_migrations` 记录版本；当前 schema v10（008 为 AI 配置/对话/待确认动作，009 为对话绑定提示词 prompt_id，010 为 AI 助手系统提示词配置表 ai_assistant_settings）。不要修改已发布的 001–007 迁移。
+- **数据库**：`migrations/*.sql` 内嵌（`go:embed`），`schema_migrations` 记录版本；当前 schema v12（008 AI 配置/对话/待确认动作，009 对话绑定 prompt_id，010 AI 助手系统提示词配置，011 版本修改备注 change_note，012 给默认 AI 助手提示词补充 change_note 约定）。不要修改已发布的 001–007 迁移。
 - **单一能力层**：`internal/app/mcp.go` 的 `tools()` 注册表同时服务 MCP（HTTP + stdio）和 LLM 对话；新增能力只改注册表，MCP 清单页面会自动显示。
 - **管理后台**：`web/src/components/AdminView.tsx`（`/admin` 独立页面 + 左侧菜单），面板在 `AdminPanels.tsx` / `ChatPanel.tsx`。
 - **提示词定向对话**：`ChatPanel` 支持 `promptId/promptTitle`；`POST /api/llm/chat` 新会话可带 `prompt_id`，后端把提示词 id 注入 system prompt；`GET /api/llm/conversations?prompt_id=N` 按提示词筛选；`GET .../messages` 返回 `pending_actions` 以恢复待确认卡片。
 - **字段语义**：`user_prompt` 是唯一会被复制给 Agent 执行的完整自包含提示词，也是变量提取与渲染的唯一来源。`system_prompt` 已彻底弃用（仅保留数据库旧列兼容，不展示、不进 API/工具、不复制、不渲染、不作为优化约束，提示词更新时自动清空）；优化要求只以用户在定向对话里当次说的内容为准。
 - **AI 助手系统提示词**：全局系统提示词与提示词定向对话附加规则存放在 `ai_assistant_settings`（迁移 010），通过 `GET/PUT /api/llm/assistant-settings` 与管理后台「模型配置」管理；定向模板支持 `{{prompt_id}}` / `{{prompt_title}}` 占位符；不要再把运行时系统提示词写死在代码里（代码中的常量仅作缺省与恢复默认）。
+- **版本修改备注**：`prompt_versions.change_note`（迁移 011）随版本持久化；创建/更新提示词的 `change_note` 字段写入新版本，回滚/批量操作自动生成简短备注；版本列表、diff 对比、详情均显示该备注；导出/导入随版本保留。
 - **认证与加密**：`pm_sid` 会话 cookie、Bearer API Token（read/write scope）、Argon2id、AES-256-GCM 均与旧 1.x 数据格式兼容。
 
 ## 常用命令

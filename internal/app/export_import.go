@@ -14,6 +14,7 @@ type ExportVersion struct {
 	Title      string `json:"title"`
 	UserPrompt string `json:"user_prompt"`
 	Notes      string `json:"notes"`
+	ChangeNote string `json:"change_note"`
 	CreatedAt  string `json:"created_at"`
 }
 
@@ -112,14 +113,14 @@ func (a *App) buildExport() (ExportFile, error) {
 	}
 	_ = lrows.Close()
 	versions := map[int64][]ExportVersion{}
-	vrows, err := a.db.Query(`SELECT prompt_id, version_no, title, user_prompt, notes, created_at FROM prompt_versions ORDER BY prompt_id ASC, version_no ASC`)
+	vrows, err := a.db.Query(`SELECT prompt_id, version_no, title, user_prompt, notes, change_note, created_at FROM prompt_versions ORDER BY prompt_id ASC, version_no ASC`)
 	if err != nil {
 		return out, err
 	}
 	for vrows.Next() {
 		var pid int64
 		var v ExportVersion
-		if vrows.Scan(&pid, &v.VersionNo, &v.Title, &v.UserPrompt, &v.Notes, &v.CreatedAt) == nil {
+		if vrows.Scan(&pid, &v.VersionNo, &v.Title, &v.UserPrompt, &v.Notes, &v.ChangeNote, &v.CreatedAt) == nil {
 			versions[pid] = append(versions[pid], v)
 		}
 	}
@@ -306,6 +307,17 @@ func derefFallback(v *string, fallback string) string {
 	return *v
 }
 
+func importVersionNote(note string, versionNo int) string {
+	note = strings.TrimSpace(note)
+	if note != "" {
+		return note
+	}
+	if versionNo == 1 {
+		return "初始版本"
+	}
+	return "导入版本"
+}
+
 func maxVersionNo(versions []ExportVersion) int {
 	max := 1
 	for _, v := range versions {
@@ -414,8 +426,8 @@ func (a *App) replaceImport(file ExportFile) (ImportResult, error) {
 			return ImportResult{}, mapConstraintErr(err)
 		}
 		for _, v := range p.Versions {
-			if _, err := tx.Exec(`INSERT INTO prompt_versions (prompt_id, version_no, title, user_prompt, system_prompt, notes, created_at)
-				VALUES (?, ?, ?, ?, '', ?, ?)`, p.ID, v.VersionNo, v.Title, v.UserPrompt, v.Notes, v.CreatedAt); err != nil {
+			if _, err := tx.Exec(`INSERT INTO prompt_versions (prompt_id, version_no, title, user_prompt, system_prompt, notes, change_note, created_at)
+				VALUES (?, ?, ?, ?, '', ?, ?, ?)`, p.ID, v.VersionNo, v.Title, v.UserPrompt, v.Notes, importVersionNote(v.ChangeNote, v.VersionNo), v.CreatedAt); err != nil {
 				return ImportResult{}, mapConstraintErr(err)
 			}
 		}
@@ -524,8 +536,8 @@ func (a *App) mergeImport(file ExportFile) (ImportResult, error) {
 		}
 		newID, _ := res.LastInsertId()
 		for _, v := range p.Versions {
-			if _, err := tx.Exec(`INSERT INTO prompt_versions (prompt_id, version_no, title, user_prompt, system_prompt, notes, created_at)
-				VALUES (?, ?, ?, ?, '', ?, ?)`, newID, v.VersionNo, v.Title, v.UserPrompt, v.Notes, v.CreatedAt); err != nil {
+			if _, err := tx.Exec(`INSERT INTO prompt_versions (prompt_id, version_no, title, user_prompt, system_prompt, notes, change_note, created_at)
+				VALUES (?, ?, ?, ?, '', ?, ?, ?)`, newID, v.VersionNo, v.Title, v.UserPrompt, v.Notes, importVersionNote(v.ChangeNote, v.VersionNo), v.CreatedAt); err != nil {
 				return ImportResult{}, mapConstraintErr(err)
 			}
 		}

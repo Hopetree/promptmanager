@@ -626,3 +626,68 @@ func TestAssistantSettingsManagedInDatabase(t *testing.T) {
 		t.Fatal("fake model was not called")
 	}
 }
+
+func TestVersionChangeNoteTravelsWithVersion(t *testing.T) {
+	a := newTestApp(t)
+	cookie := a.testSession(t)
+	srv := httptest.NewServer(a)
+	defer srv.Close()
+	// Too-long note rejected.
+	longNote := strings.Repeat("改", 201)
+	code, _, _ := apiJSON(t, srv.Config.Handler, "POST", "/api/prompts", cookie, "", map[string]any{"title": "x", "user_prompt": "y", "change_note": longNote})
+	if code != 400 {
+		t.Fatalf("long change_note should be 400, got %d", code)
+	}
+	// create with note
+	code, created, raw := apiJSON(t, srv.Config.Handler, "POST", "/api/prompts", cookie, "", map[string]any{
+		"title": "版本备注测试", "user_prompt": "第一版内容", "change_note": "创建代码审查助手",
+	})
+	if code != 201 {
+		t.Fatalf("create: %d %s", code, raw)
+	}
+	id := int64(created["id"].(float64))
+	// update with note
+	code, _, raw = apiJSON(t, srv.Config.Handler, "PUT", fmt.Sprintf("/api/prompts/%d", id), cookie, "", map[string]any{
+		"user_prompt": "第二版内容", "change_note": "补充安全审查维度",
+	})
+	if code != 200 {
+		t.Fatalf("update: %d %s", code, raw)
+	}
+	// update without note -> fallback short note
+	code, _, raw = apiJSON(t, srv.Config.Handler, "PUT", fmt.Sprintf("/api/prompts/%d", id), cookie, "", map[string]any{"notes": "补充备注"})
+	if code != 200 {
+		t.Fatalf("update2: %d %s", code, raw)
+	}
+	// rollback produces new version with rollback note
+	code, rolled, raw := apiJSON(t, srv.Config.Handler, "POST", fmt.Sprintf("/api/prompts/%d/versions/1/rollback", id), cookie, "", nil)
+	if code != 200 || int(rolled["version_no"].(float64)) != 4 {
+		t.Fatalf("rollback: %d %s", code, raw)
+	}
+	_, versions, raw := apiJSON(t, srv.Config.Handler, "GET", fmt.Sprintf("/api/prompts/%d/versions", id), cookie, "", nil)
+	items := versions["items"].([]any)
+	wantNotes := []string{"创建代码审查助手", "补充安全审查维度", "更新提示词", "回滚到 v1"}
+	if len(items) != len(wantNotes) {
+		t.Fatalf("versions count: %s", raw)
+	}
+	for i, want := range wantNotes {
+		item := items[i].(map[string]any)
+		if item["change_note"] != want {
+			t.Fatalf("version %d note=%v want %q: %s", i+1, item["change_note"], want, raw)
+		}
+	}
+	// Export keeps notes with versions; replace-import keeps them as well.
+	_, exported, raw := apiJSON(t, srv.Config.Handler, "GET", "/api/export", cookie, "", nil)
+	exportedPrompts := exported["prompts"].([]any)
+	if fmt.Sprint(exportedPrompts[0].(map[string]any)["versions"].([]any)[1].(map[string]any)["change_note"]) != "补充安全审查维度" {
+		t.Fatalf("export lost change_note: %s", raw)
+	}
+	code, _, raw = apiJSON(t, srv.Config.Handler, "POST", "/api/import", cookie, "", map[string]any{"mode": "replace", "data": exported})
+	if code != 200 {
+		t.Fatalf("import: %d %s", code, raw)
+	}
+	_, versions2, raw := apiJSON(t, srv.Config.Handler, "GET", fmt.Sprintf("/api/prompts/%d/versions", id), cookie, "", nil)
+	got := versions2["items"].([]any)[1].(map[string]any)["change_note"]
+	if got != "补充安全审查维度" {
+		t.Fatalf("import lost change_note: %v %s", got, raw)
+	}
+}

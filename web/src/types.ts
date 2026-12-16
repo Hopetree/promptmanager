@@ -30,6 +30,8 @@ export interface PromptWritable {
   folder_id?: number | null;
   tags?: string[];
   favorite?: boolean;
+  /** 版本修改备注：随本次保存生成的新版本一起保存 */
+  change_note?: string;
 }
 
 export interface Folder {
@@ -49,6 +51,7 @@ export interface VersionSummary {
   version_no: number;
   created_at: string;
   title: string;
+  change_note: string;
 }
 
 export interface RenderResult {

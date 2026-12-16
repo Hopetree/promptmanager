@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"unicode/utf8"
 )
 
 type Tool struct {
@@ -187,6 +188,17 @@ func promptInputFromArgs(args map[string]any, forCreate bool) (PromptInput, erro
 			}
 			if ok {
 				in.Favorite = &b
+			}
+		case "change_note":
+			s, ok, err := argString(args, key)
+			if err != nil {
+				return in, err
+			}
+			if ok {
+				if utf8.RuneCountInString(s) > 200 {
+					return in, invalidBody(map[string]any{"path": "change_note", "message": "版本备注不能超过 200 字符"})
+				}
+				in.ChangeNote = &s
 			}
 		case "id":
 			if forCreate {
@@ -369,11 +381,12 @@ func (a *App) tools() []Tool {
 		},
 		{
 			Name: "prompt_create", Title: "新建提示词", Group: "提示词", Scope: "write",
-			Description: "新建提示词，自动生成首版。user_prompt 是唯一会被复制给 agent 执行的完整提示词，必须自包含（角色、任务、约束、输出格式、变量占位都在其中）。",
+			Description: "新建提示词，自动生成首版。user_prompt 是唯一会被复制给 agent 执行的完整提示词，必须自包含（角色、任务、约束、输出格式、变量占位都在其中）；change_note 用一句话说明本版用途。",
 			InputSchema: schemaObj(map[string]any{
 				"title":       propString("标题"),
 				"user_prompt": propString("核心内容：完整、自包含、会被复制给 agent 执行的提示词（含角色/任务/约束/输出格式/变量占位）"),
 				"notes":       propString("备注/使用说明"),
+				"change_note": propString("版本修改备注：简短说明本次创建/修改主要做了什么（建议 ≤50 字，随版本保存）"),
 				"folder_id":   propNullable([]string{"integer", "null"}, "文件夹 id 或 null"),
 				"tags":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 				"favorite":    propBool("是否收藏"),
@@ -388,11 +401,12 @@ func (a *App) tools() []Tool {
 		},
 		{
 			Name: "prompt_update", Title: "更新提示词", Group: "提示词", Scope: "write",
-			Description: "按字段更新提示词（只提交需要改的字段），每次更新自动生成新版本。user_prompt 是唯一复制给 agent 执行的完整提示词，修改后仍须自包含。",
+			Description: "按字段更新提示词（只提交需要改的字段），每次更新自动生成新版本。user_prompt 是唯一复制给 agent 执行的完整提示词，修改后仍须自包含；change_note 用一句简短的话说明本次改了什么（随版本保存）。",
 			InputSchema: schemaObj(map[string]any{
 				"id": propInt("prompt id"), "title": propString("标题"),
 				"user_prompt": propString("核心内容：完整、自包含、会被复制给 agent 执行的提示词"),
 				"notes":       propString("备注/使用说明"),
+				"change_note": propString("版本修改备注：简短说明本次创建/修改主要做了什么（建议 ≤50 字，随版本保存）"),
 				"folder_id":   propNullable([]string{"integer", "null"}, "文件夹 id 或 null"),
 				"tags":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 				"favorite":    propBool("是否收藏"),

@@ -66,6 +66,7 @@ interface PromptEditorProps {
 
 interface EditorForm {
   title: string;
+  change_note: string;
   user_prompt: string;
   notes: string;
   folder_id: number | null;
@@ -118,6 +119,7 @@ export default function PromptEditor({
     (source: Prompt) => {
       form.setFieldsValue({
         title: source.title,
+        change_note: '',
         user_prompt: source.user_prompt,
         notes: source.notes,
         folder_id: source.folder_id,
@@ -159,6 +161,7 @@ export default function PromptEditor({
     }
     const payload: PromptWritable = {
       title: values.title ?? '',
+      change_note: values.change_note?.trim() ?? '',
       user_prompt: values.user_prompt ?? '',
       notes: values.notes ?? '',
       folder_id: values.folder_id ?? null,
@@ -219,6 +222,27 @@ export default function PromptEditor({
       <Form<EditorForm> form={form} layout="vertical" requiredMark={false}>
         <Form.Item name="title" label="标题" style={{ marginBottom: 12 }}>
           <Input placeholder="例如：代码评审助手" data-testid="editor-title" />
+        </Form.Item>
+        <Form.Item
+          name="change_note"
+          style={{ marginBottom: 12 }}
+          label="版本修改备注（随本次保存的新版本一并保存）"
+          rules={
+            isNew
+              ? [{ max: 200, message: '请简短说明，不超过 200 字' }]
+              : [
+                  { required: true, whitespace: true, message: '请用一句话说明本次主要改了什么' },
+                  { max: 200, message: '请简短说明，不超过 200 字' },
+                ]
+          }
+          extra="简短明了，记录本次主要改什么，例如：补充安全审查维度 / 精简输出格式"
+        >
+          <Input
+            maxLength={200}
+            showCount
+            placeholder={isNew ? '留空自动记为「初始版本」，也可填写用途' : '例如：补充安全审查维度'}
+            data-testid="editor-change-note"
+          />
         </Form.Item>
         <Form.Item
           name="user_prompt"

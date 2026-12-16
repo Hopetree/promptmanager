@@ -47,6 +47,7 @@ DATA_DIR=./data PORT=8767 ./dist/promptmanager serve
 - 三种视图：分栏 / 表格 / 卡片；拖拽排序、批量收藏/移动/删除
 - 中文全文检索（FTS5 trigram + 两字词 LIKE 兜底）
 - 提示词编辑、Markdown 预览、模板变量 `{{变量名}}` 与渲染复制
+- 每次保存生成新版本时可填写一句简短的「版本修改备注」，随版本历史保存，在版本表格 / 对比 / 详情中展示
 - 版本历史（最多保留最近 10 版）、版本差异与一键回滚
 - 文件夹树、标签、收藏、使用统计
 - 顶栏 `AI 助手` 打开对话抽屉；`管理` 进入独立管理后台
@@ -121,7 +122,7 @@ promptmanager version
 ## 从 1.x 升级
 
 1. 备份 `DATA_DIR/pm.db`（建议连同 `-wal` / `-shm` 或先导出 JSON）。
-2. 停旧服务，使用新 Go 镜像/二进制指向同一 `DATA_DIR` 启动；服务启动时自动迁移到 schema v10（新增 `llm_*`、对话绑定提示词 `prompt_id` 与 `ai_assistant_settings` 系统提示词配置表）。
+2. 停旧服务，使用新 Go 镜像/二进制指向同一 `DATA_DIR` 启动；服务启动时自动迁移到 schema v12（新增 `llm_*`、对话绑定提示词 `prompt_id`、`ai_assistant_settings` 系统提示词配置表，以及随版本保存的 `change_note` 版本修改备注）。
 3. 原有管理员用户名口令、会话、API Token（含 `token_enc` 密文）、文件夹/标签/提示词/版本、同步配置保持不变。
 4. 旧 `node bin/pm.mjs ...` 命令替换为 `promptmanager ...`；旧 Node 服务不再需要。
 
