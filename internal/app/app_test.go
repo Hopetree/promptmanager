@@ -691,3 +691,82 @@ func TestVersionChangeNoteTravelsWithVersion(t *testing.T) {
 		t.Fatalf("import lost change_note: %v %s", got, raw)
 	}
 }
+
+func TestConversationManagementAndRetention(t *testing.T) {
+	a := newTestApp(t)
+	cookie := a.testSession(t)
+	srv := httptest.NewServer(a)
+	defer srv.Close()
+	// Defaults for retention policy are exposed.
+	_, view, raw := apiJSON(t, srv.Config.Handler, "GET", "/api/llm/assistant-settings", cookie, "", nil)
+	if int(view["conversation_retention_days"].(float64)) != 90 || int(view["max_messages_per_conversation"].(float64)) != 200 {
+		t.Fatalf("retention defaults wrong: %s", raw)
+	}
+	// Create two conversations through the API.
+	code, c1, raw := apiJSON(t, srv.Config.Handler, "POST", "/api/llm/conversations", cookie, "", map[string]any{"title": "会话一"})
+	if code != 201 || c1["id"] == nil {
+		t.Fatalf("create c1: %d %s", code, raw)
+	}
+	_, c2, _ := apiJSON(t, srv.Config.Handler, "POST", "/api/llm/conversations", cookie, "", map[string]any{"title": "会话二"})
+	id1, id2 := c1["id"].(string), c2["id"].(string)
+	_, _ = a.appendLLMMessage(id1, "user", "你好", nil, "", "")
+	_, _ = a.appendLLMMessage(id1, "assistant", "你好！", nil, "", "")
+	// List includes message_count.
+	_, list, raw := apiJSON(t, srv.Config.Handler, "GET", "/api/llm/conversations", cookie, "", nil)
+	items := list["items"].([]any)
+	var count1 float64
+	for _, rawItem := range items {
+		item := rawItem.(map[string]any)
+		if item["id"] == id1 {
+			count1 = item["message_count"].(float64)
+		}
+	}
+	if count1 != 2 {
+		t.Fatalf("message_count expected 2 got %v: %s", count1, raw)
+	}
+	// Cleanup empty conversations removes only the empty one.
+	code, cleaned, raw := apiJSON(t, srv.Config.Handler, "POST", "/api/llm/conversations/cleanup", cookie, "", map[string]any{"empty_only": true})
+	if code != 200 || int(cleaned["deleted"].(float64)) != 1 {
+		t.Fatalf("cleanup empty: %d %s", code, raw)
+	}
+	if p, _ := a.getPrompt(0); p != nil {
+		t.Fatal("unreachable")
+	}
+	// Bulk delete remaining selected ids.
+	code, bulk, raw := apiJSON(t, srv.Config.Handler, "POST", "/api/llm/conversations/bulk-delete", cookie, "", map[string]any{"ids": []string{id1, id2}})
+	if code != 200 || int(bulk["deleted"].(float64)) != 1 {
+		t.Fatalf("bulk delete: %d %s", code, raw)
+	}
+	// Retention policy validation and partial update preservation.
+	code, _, _ = apiJSON(t, srv.Config.Handler, "PUT", "/api/llm/assistant-settings", cookie, "", map[string]any{"conversation_retention_days": -1})
+	if code != 400 {
+		t.Fatalf("negative retention should fail, got %d", code)
+	}
+	code, saved, raw := apiJSON(t, srv.Config.Handler, "PUT", "/api/llm/assistant-settings", cookie, "", map[string]any{
+		"conversation_retention_days": 7, "max_messages_per_conversation": 4,
+	})
+	if code != 200 || int(saved["conversation_retention_days"].(float64)) != 7 || int(saved["max_messages_per_conversation"].(float64)) != 4 {
+		t.Fatalf("save policy: %d %s", code, raw)
+	}
+	// Updating system prompt only must preserve retention policy.
+	_, saved2, _ := apiJSON(t, srv.Config.Handler, "PUT", "/api/llm/assistant-settings", cookie, "", map[string]any{"system_prompt": "自定义规则"})
+	if int(saved2["conversation_retention_days"].(float64)) != 7 || int(saved2["max_messages_per_conversation"].(float64)) != 4 {
+		t.Fatalf("partial update lost retention policy: %v", saved2)
+	}
+	// Per-conversation message cap trims old turns at a user boundary.
+	_, c3, _ := apiJSON(t, srv.Config.Handler, "POST", "/api/llm/conversations", cookie, "", map[string]any{"title": "长会话"})
+	id3 := c3["id"].(string)
+	for _, role := range []string{"user", "assistant", "user", "assistant", "user", "assistant", "user", "assistant"} {
+		_, _ = a.appendLLMMessage(id3, role, "msg-"+role, nil, "", "")
+	}
+	msgs, _ := a.loadLLMMessages(id3)
+	if len(msgs) > 4 || len(msgs) == 0 || msgs[0].Role != "user" {
+		t.Fatalf("message cap not enforced cleanly: %d first=%v", len(msgs), msgs)
+	}
+	// Manual cleanup by days.
+	_, _ = a.db.Exec(`UPDATE llm_conversations SET updated_at = '2020-01-01T00:00:00.000Z' WHERE id = ?`, id3)
+	code, cleaned2, raw := apiJSON(t, srv.Config.Handler, "POST", "/api/llm/conversations/cleanup", cookie, "", map[string]any{"older_than_days": 7})
+	if code != 200 || int(cleaned2["deleted"].(float64)) != 1 {
+		t.Fatalf("cleanup by days: %d %s", code, raw)
+	}
+}

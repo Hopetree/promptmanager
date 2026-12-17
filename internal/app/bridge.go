@@ -25,3 +25,5 @@ func (a *App) SetTokenScope(id int64, scope string) (TokenSummary, error) {
 func (a *App) ExportFile() (ExportFile, error) { return a.buildExport() }
 
 func RunMCPStdio() error { return runMCPStdio() }
+
+func (a *App) RunMaintenance() { a.Maintenance() }

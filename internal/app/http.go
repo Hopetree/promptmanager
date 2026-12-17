@@ -118,6 +118,8 @@ func (a *App) setupHTTP() error {
 	mux.HandleFunc("POST /api/llm/test", a.wrap(a.handleTestLLM))
 	mux.HandleFunc("GET /api/llm/conversations", a.wrap(a.handleListConversations))
 	mux.HandleFunc("POST /api/llm/conversations", a.wrap(a.handleCreateConversation))
+	mux.HandleFunc("POST /api/llm/conversations/bulk-delete", a.wrap(a.handleBulkDeleteConversations))
+	mux.HandleFunc("POST /api/llm/conversations/cleanup", a.wrap(a.handleCleanupConversations))
 	mux.HandleFunc("GET /api/llm/conversations/{id}/messages", a.wrap(a.handleListMessages))
 	mux.HandleFunc("DELETE /api/llm/conversations/{id}", a.wrap(a.handleDeleteConversation))
 	mux.HandleFunc("POST /api/llm/chat", a.handleLLMChat)
@@ -1324,6 +1326,45 @@ func (a *App) handleDeleteConversation(w http.ResponseWriter, r *http.Request) e
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (a *App) handleBulkDeleteConversations(w http.ResponseWriter, r *http.Request) error {
+	raw, err := decodeObject(r, 1024*1024)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	if err := json.Unmarshal(raw["ids"], &ids); err != nil {
+		return invalidBody(map[string]any{"path": "ids", "message": "必须是字符串数组"})
+	}
+	deleted, err := a.bulkDeleteLLMConversations(ids)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, map[string]any{"deleted": deleted})
+	return nil
+}
+
+func (a *App) handleCleanupConversations(w http.ResponseWriter, r *http.Request) error {
+	body, err := decodeMapAny(r, 64*1024)
+	if err != nil {
+		return err
+	}
+	var olderDays *int
+	if v, ok := body["older_than_days"]; ok && v != nil {
+		n, valid := settingInt(v)
+		if !valid {
+			return invalidBody(map[string]any{"path": "older_than_days", "message": "older_than_days 必须是 1..3650 的整数"})
+		}
+		olderDays = &n
+	}
+	emptyOnly, _ := body["empty_only"].(bool)
+	deleted, err := a.cleanupLLMConversations(olderDays, emptyOnly)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, map[string]any{"deleted": deleted})
 	return nil
 }
 

@@ -52,12 +52,13 @@ type llmMessage struct {
 }
 
 type llmConversation struct {
-	ID          string  `json:"id"`
-	Title       string  `json:"title"`
-	CreatedAt   string  `json:"created_at"`
-	UpdatedAt   string  `json:"updated_at"`
-	PromptID    *int64  `json:"prompt_id"`
-	PromptTitle *string `json:"prompt_title,omitempty"`
+	ID           string  `json:"id"`
+	Title        string  `json:"title"`
+	CreatedAt    string  `json:"created_at"`
+	UpdatedAt    string  `json:"updated_at"`
+	PromptID     *int64  `json:"prompt_id"`
+	PromptTitle  *string `json:"prompt_title,omitempty"`
+	MessageCount int     `json:"message_count"`
 }
 
 type llmPendingAction struct {
@@ -207,31 +208,52 @@ const defaultAssistantSystemPrompt = "你是 PromptManager 的 AI 管理助手�
 
 const defaultBoundPromptTemplate = "当前对话明确绑定到提示词 id={{prompt_id}}「{{prompt_title}}」。用户的要求默认针对这条提示词，且当前对话里用户最新提出的要求优先级最高：执行修改前先调用 prompt_get 读取它的最新内容，修改时调用 prompt_update 并传 id={{prompt_id}} 与简短的 change_note（不超过 30 字说明本次改了什么），只修改需要改动的字段并保留其它内容；除非用户明确要求新建，否则不要另建一条。修改时务必保证 user_prompt 自包含完整（角色/任务/约束/输出格式/变量都在 user_prompt 内，不引用其它字段）；如果旧 user_prompt 里写了「按系统提示」之类依赖其它字段的话，请把这些执行要求合并进 user_prompt。一切以用户本次对话要求为准。"
 
+const (
+	defaultConversationRetentionDays  = 90
+	defaultMaxMessagesPerConversation = 200
+)
+
 type assistantSettings struct {
-	SystemPrompt        string
-	BoundPromptTemplate string
-	UpdatedAt           string
+	SystemPrompt               string
+	BoundPromptTemplate        string
+	ConversationRetentionDays  int
+	MaxMessagesPerConversation int
+	UpdatedAt                  string
 }
 
 type AssistantSettingsView struct {
-	SystemPrompt               string `json:"system_prompt"`
-	BoundPromptTemplate        string `json:"bound_prompt_template"`
-	DefaultSystemPrompt        string `json:"default_system_prompt"`
-	DefaultBoundPromptTemplate string `json:"default_bound_prompt_template"`
-	UpdatedAt                  string `json:"updated_at"`
+	SystemPrompt                      string `json:"system_prompt"`
+	BoundPromptTemplate               string `json:"bound_prompt_template"`
+	DefaultSystemPrompt               string `json:"default_system_prompt"`
+	DefaultBoundPromptTemplate        string `json:"default_bound_prompt_template"`
+	ConversationRetentionDays         int    `json:"conversation_retention_days"`
+	MaxMessagesPerConversation        int    `json:"max_messages_per_conversation"`
+	DefaultConversationRetentionDays  int    `json:"default_conversation_retention_days"`
+	DefaultMaxMessagesPerConversation int    `json:"default_max_messages_per_conversation"`
+	UpdatedAt                         string `json:"updated_at"`
 }
 
 func (a *App) getAssistantSettings() assistantSettings {
 	settings := assistantSettings{
-		SystemPrompt:        defaultAssistantSystemPrompt,
-		BoundPromptTemplate: defaultBoundPromptTemplate,
+		SystemPrompt:               defaultAssistantSystemPrompt,
+		BoundPromptTemplate:        defaultBoundPromptTemplate,
+		ConversationRetentionDays:  defaultConversationRetentionDays,
+		MaxMessagesPerConversation: defaultMaxMessagesPerConversation,
 	}
 	var prompt, bound, updated string
-	if err := a.db.QueryRow(`SELECT system_prompt, bound_prompt_template, updated_at FROM ai_assistant_settings WHERE id = 1`).Scan(&prompt, &bound, &updated); err == nil {
+	var retention, maxMessages int
+	if err := a.db.QueryRow(`SELECT system_prompt, bound_prompt_template, conversation_retention_days, max_messages_per_conversation, updated_at FROM ai_assistant_settings WHERE id = 1`).
+		Scan(&prompt, &bound, &retention, &maxMessages, &updated); err == nil {
 		if strings.TrimSpace(prompt) != "" {
 			settings.SystemPrompt = prompt
 		}
 		settings.BoundPromptTemplate = bound
+		if retention >= 0 {
+			settings.ConversationRetentionDays = retention
+		}
+		if maxMessages >= 0 {
+			settings.MaxMessagesPerConversation = maxMessages
+		}
 		settings.UpdatedAt = updated
 	}
 	return settings
@@ -242,7 +264,30 @@ func (a *App) assistantSettingsView() AssistantSettingsView {
 	return AssistantSettingsView{
 		SystemPrompt: s.SystemPrompt, BoundPromptTemplate: s.BoundPromptTemplate,
 		DefaultSystemPrompt: defaultAssistantSystemPrompt, DefaultBoundPromptTemplate: defaultBoundPromptTemplate,
-		UpdatedAt: s.UpdatedAt,
+		ConversationRetentionDays: s.ConversationRetentionDays, MaxMessagesPerConversation: s.MaxMessagesPerConversation,
+		DefaultConversationRetentionDays:  defaultConversationRetentionDays,
+		DefaultMaxMessagesPerConversation: defaultMaxMessagesPerConversation,
+		UpdatedAt:                         s.UpdatedAt,
+	}
+}
+
+func settingInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case float64:
+		if n != float64(int(n)) {
+			return 0, false
+		}
+		return int(n), true
+	case int:
+		return n, true
+	case json.Number:
+		i, err := n.Int64()
+		if err != nil {
+			return 0, false
+		}
+		return int(i), true
+	default:
+		return 0, false
 	}
 }
 
@@ -250,6 +295,22 @@ func (a *App) saveAssistantSettings(body map[string]any) (AssistantSettingsView,
 	cur := a.getAssistantSettings()
 	systemPrompt := cur.SystemPrompt
 	boundTemplate := cur.BoundPromptTemplate
+	retentionDays := cur.ConversationRetentionDays
+	maxMessages := cur.MaxMessagesPerConversation
+	if v, ok := body["conversation_retention_days"]; ok {
+		n, valid := settingInt(v)
+		if !valid || n < 0 || n > 3650 {
+			return AssistantSettingsView{}, invalidBody(map[string]any{"path": "conversation_retention_days", "message": "会话保留天数必须是 0..3650 的整数（0 = 不自动清理）"})
+		}
+		retentionDays = n
+	}
+	if v, ok := body["max_messages_per_conversation"]; ok {
+		n, valid := settingInt(v)
+		if !valid || n < 0 || n > 2000 {
+			return AssistantSettingsView{}, invalidBody(map[string]any{"path": "max_messages_per_conversation", "message": "单会话最大消息数必须是 0..2000 的整数（0 = 不限制）"})
+		}
+		maxMessages = n
+	}
 	if v, ok := body["system_prompt"]; ok {
 		s, ok := v.(string)
 		if !ok {
@@ -268,11 +329,13 @@ func (a *App) saveAssistantSettings(body map[string]any) (AssistantSettingsView,
 		boundTemplate = strings.TrimSpace(s)
 	}
 	now := nowIso()
-	_, err := a.db.Exec(`INSERT INTO ai_assistant_settings (id, system_prompt, bound_prompt_template, updated_at)
-		VALUES (1, ?, ?, ?)
+	_, err := a.db.Exec(`INSERT INTO ai_assistant_settings (id, system_prompt, bound_prompt_template, conversation_retention_days, max_messages_per_conversation, updated_at)
+		VALUES (1, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET system_prompt=excluded.system_prompt,
-		bound_prompt_template=excluded.bound_prompt_template, updated_at=excluded.updated_at`,
-		systemPrompt, boundTemplate, now)
+		bound_prompt_template=excluded.bound_prompt_template,
+		conversation_retention_days=excluded.conversation_retention_days,
+		max_messages_per_conversation=excluded.max_messages_per_conversation, updated_at=excluded.updated_at`,
+		systemPrompt, boundTemplate, retentionDays, maxMessages, now)
 	if err != nil {
 		return AssistantSettingsView{}, err
 	}
@@ -384,11 +447,57 @@ func (a *App) appendLLMMessage(convID, role, content string, toolCalls []llmTool
 		return 0, err
 	}
 	_, _ = a.db.Exec(`UPDATE llm_conversations SET updated_at = ? WHERE id = ?`, now, convID)
+	maxMessages := a.getAssistantSettings().MaxMessagesPerConversation
+	a.pruneConversationMessages(convID, maxMessages)
 	return res.LastInsertId()
 }
 
+// pruneConversationMessages 把单会话消息数限制在 maxMessages 以内：从最旧处按「用户轮次」边界裁剪，
+// 避免留下孤立的 tool/assistant 消息导致后续模型请求缺少 tool_call 配对；有未处理待确认动作时跳过。
+func (a *App) pruneConversationMessages(convID string, maxMessages int) {
+	if maxMessages <= 0 {
+		return
+	}
+	var count int
+	if err := a.db.QueryRow(`SELECT COUNT(*) FROM llm_messages WHERE conversation_id = ?`, convID).Scan(&count); err != nil || count <= maxMessages {
+		return
+	}
+	var pending int
+	_ = a.db.QueryRow(`SELECT COUNT(*) FROM llm_pending_actions WHERE conversation_id = ? AND status = 'pending'`, convID).Scan(&pending)
+	if pending > 0 {
+		return
+	}
+	rows, err := a.db.Query(`SELECT id, role FROM llm_messages WHERE conversation_id = ? ORDER BY id ASC`, convID)
+	if err != nil {
+		return
+	}
+	var ids []int64
+	var roles []string
+	for rows.Next() {
+		var id int64
+		var role string
+		if rows.Scan(&id, &role) == nil {
+			ids = append(ids, id)
+			roles = append(roles, role)
+		}
+	}
+	_ = rows.Close()
+	if len(ids) <= maxMessages {
+		return
+	}
+	cut := len(ids) - maxMessages
+	for cut < len(ids) && roles[cut] != "user" {
+		cut++
+	}
+	if cut == 0 || cut >= len(ids) {
+		return
+	}
+	_, _ = a.db.Exec(`DELETE FROM llm_messages WHERE conversation_id = ? AND id < ?`, convID, ids[cut])
+}
+
 func (a *App) listLLMConversations(promptID *int64) ([]llmConversation, error) {
-	query := `SELECT c.id, c.title, c.created_at, c.updated_at, c.prompt_id, p.title
+	query := `SELECT c.id, c.title, c.created_at, c.updated_at, c.prompt_id, p.title,
+		(SELECT COUNT(*) FROM llm_messages m WHERE m.conversation_id = c.id)
 		FROM llm_conversations c LEFT JOIN prompts p ON p.id = c.prompt_id`
 	args := []any{}
 	if promptID != nil {
@@ -406,13 +515,113 @@ func (a *App) listLLMConversations(promptID *int64) ([]llmConversation, error) {
 		var c llmConversation
 		var pid sql.NullInt64
 		var ptitle sql.NullString
-		if rows.Scan(&c.ID, &c.Title, &c.CreatedAt, &c.UpdatedAt, &pid, &ptitle) == nil {
+		if rows.Scan(&c.ID, &c.Title, &c.CreatedAt, &c.UpdatedAt, &pid, &ptitle, &c.MessageCount) == nil {
 			c.PromptID = nullInt(pid)
 			c.PromptTitle = nullStr(ptitle)
 			out = append(out, c)
 		}
 	}
 	return out, nil
+}
+
+func (a *App) bulkDeleteLLMConversations(ids []string) (int64, error) {
+	if len(ids) == 0 {
+		return 0, invalidBody(map[string]any{"path": "ids", "message": "ids 不得为空"})
+	}
+	seen := map[string]bool{}
+	unique := make([]string, 0, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return 0, invalidBody(map[string]any{"path": "ids", "message": "ids 不得为空"})
+	}
+	placeholders := strings.TrimRight(strings.Repeat("?,", len(unique)), ",")
+	args := make([]any, len(unique))
+	for i, id := range unique {
+		args[i] = id
+	}
+	res, err := a.db.Exec(`DELETE FROM llm_conversations WHERE id IN (`+placeholders+`)`, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// cleanupLLMConversations 手动清理：empty_only 清理所有零消息会话；older_than_days > 0 清理该天数前未更新的会话。
+func (a *App) cleanupLLMConversations(olderThanDays *int, emptyOnly bool) (int64, error) {
+	var total int64
+	if emptyOnly {
+		res, err := a.db.Exec(`DELETE FROM llm_conversations WHERE id NOT IN (SELECT DISTINCT conversation_id FROM llm_messages)`)
+		if err != nil {
+			return 0, err
+		}
+		n, _ := res.RowsAffected()
+		total += n
+	}
+	days := 0
+	if olderThanDays != nil {
+		if *olderThanDays < 1 || *olderThanDays > 3650 {
+			return 0, invalidBody(map[string]any{"path": "older_than_days", "message": "older_than_days 必须是 1..3650 的整数"})
+		}
+		days = *olderThanDays
+	}
+	if days > 0 {
+		cutoff := time.Now().UTC().AddDate(0, 0, -days).Format("2006-01-02T15:04:05.000Z")
+		res, err := a.db.Exec(`DELETE FROM llm_conversations WHERE updated_at < ?`, cutoff)
+		if err != nil {
+			return 0, err
+		}
+		n, _ := res.RowsAffected()
+		total += n
+	}
+	return total, nil
+}
+
+func (a *App) pruneOldLLMConversations() int64 {
+	days := a.getAssistantSettings().ConversationRetentionDays
+	if days <= 0 {
+		return 0
+	}
+	cutoff := time.Now().UTC().AddDate(0, 0, -days).Format("2006-01-02T15:04:05.000Z")
+	res, err := a.db.Exec(`DELETE FROM llm_conversations WHERE updated_at < ?`, cutoff)
+	if err != nil {
+		return 0
+	}
+	n, _ := res.RowsAffected()
+	return n
+}
+
+// Maintenance 定期清理：过期登录会话、旧登录尝试记录、按策略过期/超限的 AI 会话消息。
+func (a *App) Maintenance() {
+	a.pruneExpiredSessions()
+	attemptCutoff := time.Now().UTC().Add(-24 * time.Hour).Format("2006-01-02T15:04:05.000Z")
+	_, _ = a.db.Exec(`DELETE FROM login_attempts WHERE attempted_at < ?`, attemptCutoff)
+	a.pruneOldLLMConversations()
+	maxMessages := a.getAssistantSettings().MaxMessagesPerConversation
+	if maxMessages <= 0 {
+		return
+	}
+	rows, err := a.db.Query(`SELECT id FROM llm_conversations`)
+	if err != nil {
+		return
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	_ = rows.Close()
+	for _, id := range ids {
+		a.pruneConversationMessages(id, maxMessages)
+	}
 }
 
 func (a *App) createLLMConversation(title string, promptID *int64) (llmConversation, error) {

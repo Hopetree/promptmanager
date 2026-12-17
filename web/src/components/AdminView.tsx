@@ -7,6 +7,7 @@ import {
   DesktopOutlined,
   KeyOutlined,
   LogoutOutlined,
+  MessageOutlined,
   MenuOutlined,
   MoonOutlined,
   RobotOutlined,
@@ -28,6 +29,7 @@ import {
   TokensPanel,
   UsagePanel,
 } from './AdminPanels';
+import ConversationManagementPanel from './AdminConversations';
 import ChatPanel from './ChatPanel';
 
 interface AdminViewProps {
@@ -37,11 +39,12 @@ interface AdminViewProps {
   onBack: () => void;
 }
 
-type SectionKey = 'overview' | 'ai' | 'model' | 'mcp' | 'tokens' | 'usage' | 'data' | 'system';
+type SectionKey = 'overview' | 'ai' | 'conversations' | 'model' | 'mcp' | 'tokens' | 'usage' | 'data' | 'system';
 
 const SECTION_META: Record<SectionKey, { title: string; subtitle: string }> = {
   overview: { title: '管理概览', subtitle: '平台资源、MCP 与大模型能力一览' },
   ai: { title: 'AI 助手', subtitle: '通过对话创建、更新和管理提示词 / 文件夹 / 标签 / 版本；破坏性操作会二次确认' },
+  conversations: { title: 'AI 会话管理', subtitle: '全局查看与清理 AI 对话会话，并配置自动保留策略' },
   model: { title: '模型配置', subtitle: '配置 OpenAI 兼容的大模型接口，供 AI 助手调用' },
   mcp: { title: 'MCP 接入', subtitle: '查看完整 MCP 功能清单、权限要求与客户端接入配置' },
   tokens: { title: 'API 令牌', subtitle: '为脚本、CLI 与 MCP 客户端创建只读或读写令牌' },
@@ -57,7 +60,7 @@ export default function AdminView({ themeMode, onCycleTheme, onSignedOut, onBack
   const isMobile = screens.md === undefined ? window.innerWidth < 768 : !screens.md;
   const [section, setSection] = useState<SectionKey>(() => {
     const hash = window.location.hash.replace(/^#/, '');
-    const allowed: SectionKey[] = ['overview', 'ai', 'model', 'mcp', 'tokens', 'usage', 'data', 'system'];
+    const allowed: SectionKey[] = ['overview', 'ai', 'conversations', 'model', 'mcp', 'tokens', 'usage', 'data', 'system'];
     return (allowed as string[]).includes(hash) ? (hash as SectionKey) : 'overview';
   });
   const [menuOpen, setMenuOpen] = useState(false);
@@ -65,7 +68,7 @@ export default function AdminView({ themeMode, onCycleTheme, onSignedOut, onBack
   useEffect(() => {
     const onHash = (): void => {
       const hash = window.location.hash.replace(/^#/, '');
-      const allowed: SectionKey[] = ['overview', 'ai', 'model', 'mcp', 'tokens', 'usage', 'data', 'system'];
+      const allowed: SectionKey[] = ['overview', 'ai', 'conversations', 'model', 'mcp', 'tokens', 'usage', 'data', 'system'];
       if ((allowed as string[]).includes(hash)) setSection(hash as SectionKey);
     };
     window.addEventListener('hashchange', onHash);
@@ -98,6 +101,7 @@ export default function AdminView({ themeMode, onCycleTheme, onSignedOut, onBack
     () => [
       { key: 'overview', icon: <AppstoreOutlined />, label: '管理概览' },
       { key: 'ai', icon: <RobotOutlined />, label: 'AI 助手' },
+      { key: 'conversations', icon: <MessageOutlined />, label: 'AI 会话管理' },
       { key: 'model', icon: <SettingOutlined />, label: '模型配置' },
       { key: 'mcp', icon: <ApiOutlined />, label: 'MCP 接入' },
       { key: 'tokens', icon: <KeyOutlined />, label: 'API 令牌' },
@@ -202,6 +206,7 @@ export default function AdminView({ themeMode, onCycleTheme, onSignedOut, onBack
                 height="calc(100vh - 260px)"
               />
             )}
+            {section === 'conversations' && <ConversationManagementPanel onUnauthorized={handleUnauthorized} />}
             {section === 'model' && <ModelPanel onUnauthorized={handleUnauthorized} onOpenAI={() => navigate('ai')} />}
             {section === 'mcp' && <MCPPanel onUnauthorized={handleUnauthorized} />}
             {section === 'tokens' && <TokensPanel onUnauthorized={handleUnauthorized} />}

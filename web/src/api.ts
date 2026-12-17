@@ -225,8 +225,12 @@ export const api = {
 
   llmConfig: () => request<LLMConfigView>('GET', '/api/llm/config'),
   assistantSettings: () => request<AssistantSettingsView>('GET', '/api/llm/assistant-settings'),
-  saveAssistantSettings: (input: { system_prompt?: string; bound_prompt_template?: string }) =>
-    request<AssistantSettingsView>('PUT', '/api/llm/assistant-settings', input),
+  saveAssistantSettings: (input: {
+    system_prompt?: string;
+    bound_prompt_template?: string;
+    conversation_retention_days?: number;
+    max_messages_per_conversation?: number;
+  }) => request<AssistantSettingsView>('PUT', '/api/llm/assistant-settings', input),
   saveLLMConfig: (input: { base_url?: string; model?: string; api_key?: string; temperature?: number }) =>
     request<LLMConfigView>('PUT', '/api/llm/config', input),
   testLLM: (input: { base_url?: string; model?: string; api_key?: string; temperature?: number }) =>
@@ -248,6 +252,10 @@ export const api = {
     ),
   deleteLLMConversation: (id: string) =>
     request<void>('DELETE', `/api/llm/conversations/${encodeURIComponent(id)}`),
+  bulkDeleteConversations: (ids: string[]) =>
+    request<{ deleted: number }>('POST', '/api/llm/conversations/bulk-delete', { ids }),
+  cleanupConversations: (input: { older_than_days?: number; empty_only?: boolean }) =>
+    request<{ deleted: number }>('POST', '/api/llm/conversations/cleanup', input),
   healthz: async (): Promise<{ status: string; version: string }> => {
     const response = await fetch('/healthz', { credentials: 'same-origin' });
     if (!response.ok) throw new ApiError(response.status, 'healthz_failed', `HTTP ${String(response.status)}`);

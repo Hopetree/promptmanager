@@ -60,7 +60,10 @@ DATA_DIR=./data PORT=8767 ./dist/promptmanager serve
 | --- | --- |
 | 管理概览 | 提示词 / 文件夹 / 标签 / 令牌 / MCP 工具 / 模型状态与快捷入口 |
 | AI 助手 | 对话式管理提示词、文件夹、标签、版本；工具调用过程可视化；破坏性操作确认/拒绝 |
+| AI 会话管理 | 全局查看会话标题/关联提示词/消息数/时间；单个或批量删除；清理空会话与过期会话；配置自动保留天数与单会话最大消息数 |
 | 模型配置 | Base URL、API Key、模型名、Temperature；保存加密、测试连接；内置 OpenAI/DeepSeek/通义千问/Ollama 预设；并可在页面编辑 **AI 助手全局系统提示词** 与 **提示词定向对话附加规则**（支持 `{{prompt_id}}` / `{{prompt_title}}`，可恢复默认） |
+
+> 服务启动及每小时自动清理：过期登录会话、旧登录尝试记录、超过保留天数未更新的 AI 会话；单会话消息超过上限时按用户轮次边界裁剪旧消息；待确认动作未处理完的会话暂不裁剪消息。
 | MCP 接入 | 端点、认证方式、HTTP / stdio 客户端配置、完整工具清单（只读/写入/破坏性、参数 schema） |
 | API 令牌 | 创建只读/读写令牌、复制明文、切换权限、撤销、永久删除 |
 | 使用统计 | 最近 7/30/90 天取用次数、通道分布、Top 提示词（仅复制/渲染/MCP 计入） |
@@ -122,7 +125,7 @@ promptmanager version
 ## 从 1.x 升级
 
 1. 备份 `DATA_DIR/pm.db`（建议连同 `-wal` / `-shm` 或先导出 JSON）。
-2. 停旧服务，使用新 Go 镜像/二进制指向同一 `DATA_DIR` 启动；服务启动时自动迁移到 schema v12（新增 `llm_*`、对话绑定提示词 `prompt_id`、`ai_assistant_settings` 系统提示词配置表，以及随版本保存的 `change_note` 版本修改备注）。
+2. 停旧服务，使用新 Go 镜像/二进制指向同一 `DATA_DIR` 启动；服务启动时自动迁移到 schema v14（新增 `llm_*`、对话绑定提示词 `prompt_id`、`ai_assistant_settings` 系统提示词与保留策略配置、随版本保存的 `change_note` 版本修改备注）。
 3. 原有管理员用户名口令、会话、API Token（含 `token_enc` 密文）、文件夹/标签/提示词/版本、同步配置保持不变。
 4. 旧 `node bin/pm.mjs ...` 命令替换为 `promptmanager ...`；旧 Node 服务不再需要。
 

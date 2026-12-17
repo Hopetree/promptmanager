@@ -216,6 +216,7 @@ export interface LLMConversation {
   /** 绑定的提示词 id（NULL / 缺省 = 通用对话） */
   prompt_id?: number | null;
   prompt_title?: string | null;
+  message_count?: number;
 }
 
 export interface PendingLLMAction {
@@ -243,5 +244,9 @@ export interface AssistantSettingsView {
   bound_prompt_template: string;
   default_system_prompt: string;
   default_bound_prompt_template: string;
+  conversation_retention_days: number;
+  max_messages_per_conversation: number;
+  default_conversation_retention_days: number;
+  default_max_messages_per_conversation: number;
   updated_at: string;
 }
