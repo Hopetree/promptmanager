@@ -5,7 +5,7 @@ FROM node:24 AS web-builder
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund --cache .npm-cache
-COPY tsconfig.json vite.config.ts ./
+COPY vite.config.ts ./
 COPY web ./web
 COPY scripts ./scripts
 RUN ./node_modules/.bin/vite build
