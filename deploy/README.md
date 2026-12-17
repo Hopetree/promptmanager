@@ -36,12 +36,13 @@ curl -s http://127.0.0.1:8767/healthz
 - 升级：替换 `/opt/promptmanager/promptmanager` 为新二进制 → `systemctl restart promptmanager`；启动时自动执行内嵌 SQLite 迁移。
 - 回滚：换回旧二进制与旧数据备份（停服务后恢复 `DATA_DIR/pm.db` 及 `-wal` / `-shm`）。
 - 备份：`promptmanager export --out backup.json`，或停服务后复制 `DATA_DIR/pm.db*`。
+- 安全：`DATA_DIR/pm.db` 及 `-wal` / `-shm` 自动收紧为 0600；`/api/*` 响应 `Cache-Control: no-store`；已应用迁移会校验 checksum（篡改/改名/删除会在启动时报明确错误）。
 
 ## 容器
 
 ```bash
-docker build -t promptmanager:2.0.1 .
-docker run -d --name promptmanager -p 8767:8767 -v /data/promptmanager:/data promptmanager:2.0.1
+docker build -t promptmanager:2.1.0 .
+docker run -d --name promptmanager -p 8767:8767 -v /data/promptmanager:/data promptmanager:2.1.0
 printf '%s\n' '你的强口令' | docker exec -i promptmanager /app/promptmanager user set-password --username admin
 ```
 

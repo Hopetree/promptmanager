@@ -3,6 +3,7 @@
  * 一律 `credentials: 'same-origin'`（默认值，这里显式写出以表明意图）；不自建 HTTP 层、不做重试/加解密。
  */
 import { buildPromptListQuery, type PromptListQueryParams } from './pure';
+import { notifySessionExpired } from './session';
 import type {
   CreatedToken,
   ExportFile,
@@ -72,6 +73,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   }
 
   if (!response.ok) {
+    // Single point for expired-session handling (callers still format their own message).
+    if (response.status === 401) notifySessionExpired();
     const errorBody = (json ?? {}) as ErrorBody;
     const code = typeof errorBody.error === 'string' ? errorBody.error : undefined;
     throw new ApiError(
@@ -138,7 +141,8 @@ export const api = {
   rollback: (id: number, versionNo: number) =>
     request<Prompt>('POST', `/api/prompts/${String(id)}/versions/${String(versionNo)}/rollback`),
 
-  variables: (id: number) => request<{ variables: string[] }>('GET', `/api/prompts/${String(id)}/variables`),
+  variables: (id: number) =>
+    request<{ variables: string[]; defaults: Record<string, string> }>('GET', `/api/prompts/${String(id)}/variables`),
 
   render: (id: number, values: Record<string, string>) =>
     request<RenderResult>('POST', `/api/prompts/${String(id)}/render`, { values }),
@@ -274,6 +278,7 @@ export async function streamSSE(
     ...(signal === undefined ? {} : { signal }),
   });
   if (!response.ok) {
+    if (response.status === 401) notifySessionExpired();
     const text = await response.text();
     let json: unknown;
     try {
@@ -327,13 +332,38 @@ export async function streamSSE(
   if (buffer.trim() !== '') dispatch(buffer);
 }
 
-/** 统一的用户可读错误文案（401 单独判，用于把用户踢回登录页）。 */
+function detailsText(details: unknown): string | null {
+  if (!Array.isArray(details)) return null;
+  const parts: string[] = [];
+  for (const item of details) {
+    if (typeof item === 'string') {
+      if (item !== '') parts.push(item);
+      continue;
+    }
+    if (item !== null && typeof item === 'object') {
+      const record = item as { path?: unknown; message?: unknown };
+      const message = typeof record.message === 'string' ? record.message : '';
+      if (message === '') continue;
+      const where = typeof record.path === 'string' && record.path !== '' ? record.path : '';
+      parts.push(where === '' ? message : `${where}：${message}`);
+    }
+  }
+  return parts.length === 0 ? null : parts.join('；');
+}
+
+/**
+ * 统一的用户可读错误文案：服务端 message → 已知错误码 → 字段级 details → 兜底 message。
+ * 会话失效的 401 单点通知在 request() 中完成（见 session.ts）。
+ */
 export function describeError(error: unknown): string {
   if (error instanceof ApiError) {
+    if (error.serverMessage !== undefined && error.serverMessage !== '') return error.serverMessage;
     if (error.code === 'rate_limited') return '尝试过于频繁，请稍后再试（登录失败次数超过阈值）';
     if (error.code === 'invalid_credentials') return '用户名或密码不正确';
     if (error.code === 'unauthorized') return '会话已失效，请重新登录';
     if (error.code === 'folder_not_empty') return '文件夹下还有子文件夹或 prompt，不能删除';
+    const details = detailsText(error.details);
+    if (details !== null) return details;
     return error.message;
   }
   return error instanceof Error ? error.message : String(error);

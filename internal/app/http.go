@@ -226,8 +226,11 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
 	h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'")
-	if strings.HasPrefix(strings.ToLower(a.cfg.PublicOrigin), "https://") {
+	if isHttpsOrigin(a.cfg.PublicOrigin) {
 		h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+	}
+	if strings.HasPrefix(strings.ToLower(r.URL.Path), "/api/") || strings.EqualFold(r.URL.Path, "/api") {
+		h.Set("Cache-Control", "no-store")
 	}
 	if len(a.cfg.CORSOrigins) > 0 {
 		origin := r.Header.Get("Origin")
@@ -403,7 +406,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) error {
 	expires, _ := time.Parse(time.RFC3339Nano, expiresAt)
 	cookie := &http.Cookie{
 		Name: "pm_sid", Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode,
-		Expires: expires, Secure: a.cfg.PublicOrigin != "",
+		Expires: expires, Secure: isHttpsOrigin(a.cfg.PublicOrigin),
 	}
 	if !expires.IsZero() {
 		cookie.MaxAge = int(time.Until(expires).Seconds())
@@ -488,12 +491,32 @@ func (a *App) handleListPrompts(w http.ResponseWriter, r *http.Request) error {
 		b := fav == "true"
 		params.Favorite = &b
 	}
+	if raw := q.Get("include"); raw != "" && raw != "folder_counts" {
+		return invalidBody(map[string]any{"path": "include", "message": "include 只接受 folder_counts"})
+	}
 	if params.Sort != "recent_used" && params.Sort != "custom" {
 		params.Sort = "updated"
 	}
 	result, err := a.listPrompts(params)
 	if err != nil {
 		return err
+	}
+	if q.Get("include") == "folder_counts" {
+		counts, countErr := a.countPromptsByFolder()
+		resp := map[string]any{
+			"total": result.Total, "limit": result.Limit, "offset": result.Offset, "items": result.Items,
+		}
+		if countErr != nil {
+			resp["folder_counts"] = nil
+		} else {
+			converted := map[string]int{}
+			for id, n := range counts {
+				converted[strconv.FormatInt(id, 10)] = n
+			}
+			resp["folder_counts"] = converted
+		}
+		writeJSON(w, resp)
+		return nil
 	}
 	writeJSON(w, result)
 	return nil
@@ -653,7 +676,8 @@ func (a *App) handleVariables(w http.ResponseWriter, r *http.Request) error {
 		return notFound()
 	}
 	// user_prompt 是唯一会被复制执行/渲染的提示词。
-	writeJSON(w, map[string]any{"variables": extractVariables(p.UserPrompt)})
+	scan := scanVariables(p.UserPrompt)
+	writeJSON(w, map[string]any{"variables": scan.Variables, "defaults": scan.Defaults})
 	return nil
 }
 
@@ -680,7 +704,8 @@ func (a *App) handleRenderPrompt(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	// 只渲染 user_prompt（唯一被复制给 agent 执行的内容）。
-	user, missing := renderVariables(p.UserPrompt, values)
+	scan := scanVariables(p.UserPrompt)
+	user, missing := renderVariables(p.UserPrompt, values, scan.Defaults)
 	writeJSON(w, map[string]any{"user_prompt": user, "missing": missing})
 	return nil
 }

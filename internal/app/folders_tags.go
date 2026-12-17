@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 type FolderInput struct {
@@ -20,6 +21,20 @@ func requireFolderName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", invalidBody(map[string]any{"path": "name", "message": "文件夹名不能为空"})
+	}
+	if utf8.RuneCountInString(name) > 200 {
+		return "", invalidBody(map[string]any{"path": "name", "message": "文件夹名不能超过 200 个字符"})
+	}
+	return name, nil
+}
+
+func requireTagName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", invalidBody(map[string]any{"path": "name", "message": "标签名不能为空"})
+	}
+	if utf8.RuneCountInString(name) > 64 {
+		return "", invalidBody(map[string]any{"path": "name", "message": "标签名不能超过 64 个字符"})
 	}
 	return name, nil
 }
@@ -82,6 +97,33 @@ func (a *App) createFolder(in FolderInput) (Folder, error) {
 	}
 	id, _ := res.LastInsertId()
 	return Folder{ID: id, Name: name, ParentID: parent, SortOrder: sortOrder}, nil
+}
+
+// countPromptsByFolder mirrors FR-141: one recursive query returns each folder's
+// inclusive count (its own prompts + all descendant folders), matching the folder_id filter.
+func (a *App) countPromptsByFolder() (map[int64]int, error) {
+	rows, err := a.db.Query(`WITH RECURSIVE sub(root_id, id) AS (
+		SELECT id, id FROM folders
+		UNION ALL
+		SELECT sub.root_id, f.id FROM folders f JOIN sub ON f.parent_id = sub.id
+	)
+	SELECT sub.root_id, COUNT(p.id) FROM sub
+	LEFT JOIN prompts p ON p.folder_id = sub.id
+	GROUP BY sub.root_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]int{}
+	for rows.Next() {
+		var id int64
+		var count int
+		if err := rows.Scan(&id, &count); err != nil {
+			return nil, err
+		}
+		out[id] = count
+	}
+	return out, rows.Err()
 }
 
 func (a *App) isDescendantFolder(ancestorID, candidateID int64) bool {
@@ -225,9 +267,9 @@ func (a *App) tagCount(id int64) int {
 }
 
 func (a *App) createTag(rawName string) (Tag, error) {
-	name := strings.TrimSpace(rawName)
-	if name == "" {
-		return Tag{}, invalidBody(map[string]any{"path": "name", "message": "标签名不能为空"})
+	name, err := requireTagName(rawName)
+	if err != nil {
+		return Tag{}, err
 	}
 	var existing int64
 	if err := a.db.QueryRow(`SELECT id FROM tags WHERE name = ?`, name).Scan(&existing); err == nil {
@@ -246,9 +288,9 @@ func (a *App) createTag(rawName string) (Tag, error) {
 }
 
 func (a *App) renameTag(id int64, rawName string) (Tag, error) {
-	name := strings.TrimSpace(rawName)
-	if name == "" {
-		return Tag{}, invalidBody(map[string]any{"path": "name", "message": "标签名不能为空"})
+	name, err := requireTagName(rawName)
+	if err != nil {
+		return Tag{}, err
 	}
 	var sourceName string
 	if err := a.db.QueryRow(`SELECT name FROM tags WHERE id = ?`, id).Scan(&sourceName); errors.Is(err, sql.ErrNoRows) {
@@ -260,7 +302,7 @@ func (a *App) renameTag(id int64, rawName string) (Tag, error) {
 		return Tag{ID: id, Name: sourceName, Count: a.tagCount(id)}, nil
 	}
 	var targetID int64
-	err := a.db.QueryRow(`SELECT id FROM tags WHERE name = ?`, name).Scan(&targetID)
+	err = a.db.QueryRow(`SELECT id FROM tags WHERE name = ?`, name).Scan(&targetID)
 	if errors.Is(err, sql.ErrNoRows) {
 		if _, err := a.db.Exec(`UPDATE tags SET name = ?, updated_at = ? WHERE id = ?`, name, nowIso(), id); err != nil {
 			return Tag{}, err

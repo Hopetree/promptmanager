@@ -243,7 +243,18 @@ func (a *App) clientForSync(rec SyncConfigRecord) (*syncGitHubClient, error) {
 	if err != nil {
 		return nil, syncErr("token_enc_key_unavailable", "服务端加密密钥不可用：请确认 <DATA_DIR>/token-enc.key 可读写（或正确设置了 TOKEN_ENC_KEY），然后重试。")
 	}
-	return &syncGitHubClient{base: a.cfg.SyncGitHubAPIBase, token: token, http: &http.Client{Timeout: 15 * time.Second}}, nil
+	return &syncGitHubClient{base: a.cfg.SyncGitHubAPIBase, token: token, http: newSyncHTTPClient()}, nil
+}
+
+// newSyncHTTPClient disables redirects and bounds time; request bodies are limited too.
+// Following a redirect could leak the GitHub Authorization header to another host.
+func newSyncHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: 15 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 }
 
 func (a *App) readSyncConfig() (*SyncConfigRecord, error) {

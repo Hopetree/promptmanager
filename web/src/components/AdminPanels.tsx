@@ -28,7 +28,7 @@ import {
   Typography,
 } from 'antd';
 import type { TableProps } from 'antd';
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, describeError } from '../api';
 import { writeClipboard } from '../clipboard';
 import { formatDateTime, maskToken, truncateTokenName } from '../pure';
@@ -716,26 +716,32 @@ export function TokensPanel({ onUnauthorized }: { onUnauthorized: () => void }) 
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   const [scope, setScope] = useState<'read' | 'write'>('read');
+  // FR-142: keep plaintexts in memory only and only reveal rows missing from the cache.
+  const plaintextsRef = useRef<Map<number, string>>(new Map());
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
     try {
       const result = await api.tokens();
       setTokens(result.items);
-      const next = new Map<number, string>();
+      const cache = plaintextsRef.current;
+      const validIds = new Set(result.items.map((token) => token.id));
+      for (const key of [...cache.keys()]) {
+        if (!validIds.has(key)) cache.delete(key);
+      }
       await Promise.all(
         result.items
-          .filter((token) => token.revealable)
+          .filter((token) => token.revealable && !cache.has(token.id))
           .map(async (token) => {
             try {
               const revealed = await api.revealToken(token.id);
-              next.set(token.id, revealed.token);
+              cache.set(token.id, revealed.token);
             } catch {
               /* 单条预取失败不影响列表 */
             }
           }),
       );
-      setPlaintexts(next);
+      setPlaintexts(new Map(cache));
     } catch (caught) {
       handleAuth(caught, onUnauthorized, (text) => void message.error(text));
     } finally {

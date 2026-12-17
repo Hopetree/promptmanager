@@ -67,7 +67,16 @@ export function cssVars(prefersDark: boolean): Record<string, string> {
     '--pm-ink-faint': p.inkFaint,
     '--pm-success': p.success,
     '--pm-error': p.error,
+    '--pm-warning': p.warning,
     '--pm-font-mono': FONT_MONO,
+    // FR-167: Markdown syntax colors follow the active app theme (light/dark),
+    // not the OS prefers-color-scheme.
+    '--pm-code-keyword': prefersDark ? p.primaryHover : p.primary,
+    '--pm-code-string': p.success,
+    '--pm-code-number': p.warning,
+    '--pm-code-comment': p.inkFaint,
+    '--pm-code-title': p.ink,
+    '--pm-code-attr': p.inkSubtle,
   };
 }
 

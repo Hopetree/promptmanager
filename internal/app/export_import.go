@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 type ExportVersion struct {
@@ -31,16 +32,18 @@ type ExportTag struct {
 }
 
 type ExportPrompt struct {
-	ID         int64           `json:"id"`
-	Title      string          `json:"title"`
-	UserPrompt string          `json:"user_prompt"`
-	Notes      string          `json:"notes"`
-	FolderID   *int64          `json:"folder_id"`
-	Tags       []string        `json:"tags"`
-	Favorite   bool            `json:"favorite"`
-	CreatedAt  string          `json:"created_at"`
-	UpdatedAt  string          `json:"updated_at"`
-	Versions   []ExportVersion `json:"versions"`
+	ID                int64           `json:"id"`
+	Title             string          `json:"title"`
+	UserPrompt        string          `json:"user_prompt"`
+	Notes             string          `json:"notes"`
+	FolderID          *int64          `json:"folder_id"`
+	Tags              []string        `json:"tags"`
+	Favorite          bool            `json:"favorite"`
+	RememberVariables bool            `json:"remember_variables"`
+	SortOrder         int             `json:"sort_order"`
+	CreatedAt         string          `json:"created_at"`
+	UpdatedAt         string          `json:"updated_at"`
+	Versions          []ExportVersion `json:"versions"`
 }
 
 type ExportFile struct {
@@ -125,20 +128,21 @@ func (a *App) buildExport() (ExportFile, error) {
 		}
 	}
 	_ = vrows.Close()
-	prows, err := a.db.Query(`SELECT id, title, user_prompt, notes, folder_id, favorite, created_at, updated_at FROM prompts ORDER BY id ASC`)
+	prows, err := a.db.Query(`SELECT id, title, user_prompt, notes, folder_id, favorite, remember_variables, sort_order, created_at, updated_at FROM prompts ORDER BY id ASC`)
 	if err != nil {
 		return out, err
 	}
 	for prows.Next() {
 		var p ExportPrompt
 		var folder sql.NullInt64
-		var fav int
-		if err := prows.Scan(&p.ID, &p.Title, &p.UserPrompt, &p.Notes, &folder, &fav, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		var fav, remember int
+		if err := prows.Scan(&p.ID, &p.Title, &p.UserPrompt, &p.Notes, &folder, &fav, &remember, &p.SortOrder, &p.CreatedAt, &p.UpdatedAt); err != nil {
 			_ = prows.Close()
 			return out, err
 		}
 		p.FolderID = nullInt(folder)
 		p.Favorite = fav != 0
+		p.RememberVariables = remember != 0
 		p.Tags = tagMap[p.ID]
 		if p.Tags == nil {
 			p.Tags = []string{}
@@ -154,17 +158,19 @@ func (a *App) buildExport() (ExportFile, error) {
 }
 
 type importPromptInput struct {
-	ID           *int64          `json:"id"`
-	Title        *string         `json:"title"`
-	UserPrompt   *string         `json:"user_prompt"`
-	SystemPrompt *string         `json:"system_prompt"`
-	Notes        *string         `json:"notes"`
-	FolderID     *int64          `json:"folder_id"`
-	Tags         []string        `json:"tags"`
-	Favorite     bool            `json:"favorite"`
-	CreatedAt    *string         `json:"created_at"`
-	UpdatedAt    *string         `json:"updated_at"`
-	Versions     []ExportVersion `json:"versions"`
+	ID                *int64          `json:"id"`
+	Title             *string         `json:"title"`
+	UserPrompt        *string         `json:"user_prompt"`
+	SystemPrompt      *string         `json:"system_prompt"`
+	Notes             *string         `json:"notes"`
+	FolderID          *int64          `json:"folder_id"`
+	Tags              []string        `json:"tags"`
+	Favorite          bool            `json:"favorite"`
+	RememberVariables *bool           `json:"remember_variables"`
+	SortOrder         *int            `json:"sort_order"`
+	CreatedAt         *string         `json:"created_at"`
+	UpdatedAt         *string         `json:"updated_at"`
+	Versions          []ExportVersion `json:"versions"`
 }
 
 type importTagInput struct {
@@ -181,6 +187,13 @@ type importFolderInput struct {
 
 func importFail(path, message string) *AppError {
 	return &AppError{Status: 400, Code: "invalid_import", Details: []map[string]any{{"path": path, "message": message}}}
+}
+
+func validateImportTextLen(path, value string, max int) error {
+	if n := utf8.RuneCountInString(value); n > max {
+		return importFail(path, fmt.Sprintf("长度不能超过 %d 个字符（实际 %d）", max, n))
+	}
+	return nil
 }
 
 func (a *App) parseImportFile(data any) (ExportFile, error) {
@@ -223,6 +236,9 @@ func (a *App) parseImportFile(data any) (ExportFile, error) {
 		if f.Name == nil || strings.TrimSpace(*f.Name) == "" {
 			return out, importFail("data.folders[].name", "文件夹名不能为空")
 		}
+		if err := validateImportTextLen("data.folders[].name", *f.Name, 200); err != nil {
+			return out, err
+		}
 		sortOrder := 0
 		if f.SortOrder != nil {
 			sortOrder = *f.SortOrder
@@ -246,6 +262,9 @@ func (a *App) parseImportFile(data any) (ExportFile, error) {
 		tagIDs[*t.ID] = true
 		if t.Name == nil || strings.TrimSpace(*t.Name) == "" {
 			return out, importFail("data.tags[].name", "标签名不能为空")
+		}
+		if err := validateImportTextLen("data.tags[].name", *t.Name, 64); err != nil {
+			return out, err
 		}
 		if tagNames[*t.Name] {
 			return out, importFail("data.tags[].name", "标签名重复："+*t.Name)
@@ -272,22 +291,85 @@ func (a *App) parseImportFile(data any) (ExportFile, error) {
 		if p.UserPrompt == nil {
 			return out, importFail("data.prompts[].user_prompt", "缺少 user_prompt：导入不允许静默补成空串")
 		}
+		if err := validateImportTextLen("data.prompts[].title", *p.Title, 500); err != nil {
+			return out, err
+		}
+		if err := validateImportTextLen("data.prompts[].user_prompt", *p.UserPrompt, 200000); err != nil {
+			return out, err
+		}
+		if p.Notes != nil {
+			if err := validateImportTextLen("data.prompts[].notes", *p.Notes, 200000); err != nil {
+				return out, err
+			}
+		}
+		if len(p.Tags) > 50 {
+			return out, importFail("data.prompts[].tags", "标签最多 50 个")
+		}
+		seenTags := map[string]bool{}
+		tags := make([]string, 0, len(p.Tags))
+		for _, tag := range p.Tags {
+			if strings.TrimSpace(tag) == "" {
+				return out, importFail("data.prompts[].tags[]", "标签名不能为空")
+			}
+			if err := validateImportTextLen("data.prompts[].tags[]", tag, 64); err != nil {
+				return out, err
+			}
+			if !seenTags[tag] {
+				seenTags[tag] = true
+				tags = append(tags, tag)
+			}
+		}
+		sort.Strings(tags)
 		if len(p.Versions) == 0 {
 			return out, importFail("data.prompts[].versions", "至少要有一个版本")
 		}
-		tags := p.Tags
-		if tags == nil {
-			tags = []string{}
+		remember := true
+		if p.RememberVariables != nil {
+			remember = *p.RememberVariables
 		}
-		sort.Strings(tags)
-		versions := append([]ExportVersion{}, p.Versions...)
+		sortOrder := 0
+		if p.SortOrder != nil {
+			sortOrder = *p.SortOrder
+		}
+		seenVersionNos := map[int]bool{}
+		versions := make([]ExportVersion, 0, len(p.Versions))
+		for _, v := range p.Versions {
+			if v.VersionNo < 1 {
+				return out, importFail("data.prompts[].versions[].version_no", "必须是 >= 1 的整数")
+			}
+			if seenVersionNos[v.VersionNo] {
+				return out, importFail("data.prompts[].versions[].version_no", fmt.Sprintf("版本号重复：%d（同一个 prompt 的版本号必须唯一）", v.VersionNo))
+			}
+			seenVersionNos[v.VersionNo] = true
+			if err := validateImportTextLen("data.prompts[].versions[].title", v.Title, 500); err != nil {
+				return out, err
+			}
+			if err := validateImportTextLen("data.prompts[].versions[].user_prompt", v.UserPrompt, 200000); err != nil {
+				return out, err
+			}
+			if err := validateImportTextLen("data.prompts[].versions[].notes", v.Notes, 200000); err != nil {
+				return out, err
+			}
+			if err := validateImportTextLen("data.prompts[].versions[].change_note", v.ChangeNote, 30); err != nil {
+				return out, err
+			}
+			if v.CreatedAt == "" {
+				v.CreatedAt = now
+			}
+			versions = append(versions, v)
+		}
 		sort.Slice(versions, func(i, j int) bool { return versions[i].VersionNo < versions[j].VersionNo })
 		ep := ExportPrompt{
 			ID: *p.ID, Title: *p.Title, UserPrompt: *p.UserPrompt,
-			Notes:    derefStr(p.Notes),
-			FolderID: p.FolderID, Tags: tags, Favorite: p.Favorite,
-			CreatedAt: derefFallback(p.CreatedAt, now), UpdatedAt: derefFallback(p.UpdatedAt, now),
-			Versions: versions,
+			Notes:             derefStr(p.Notes),
+			FolderID:          p.FolderID,
+			Tags:              tags,
+			Favorite:          p.Favorite,
+			RememberVariables: remember,
+			SortOrder:         sortOrder,
+			CreatedAt:         derefFallback(p.CreatedAt, now),
+			UpdatedAt:         derefFallback(p.UpdatedAt, now),
+			Versions:          versions,
 		}
 		out.Prompts = append(out.Prompts, ep)
 	}
@@ -417,12 +499,15 @@ func (a *App) replaceImport(file ExportFile) (ImportResult, error) {
 	prompts := append([]ExportPrompt{}, file.Prompts...)
 	sort.Slice(prompts, func(i, j int) bool { return prompts[i].ID < prompts[j].ID })
 	for _, p := range prompts {
-		fav := 0
+		fav, remember := 0, 0
 		if p.Favorite {
 			fav = 1
 		}
-		if _, err := tx.Exec(`INSERT INTO prompts (id, title, user_prompt, system_prompt, notes, folder_id, favorite, version_no, created_at, updated_at)
-			VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?)`, p.ID, p.Title, p.UserPrompt, p.Notes, p.FolderID, fav, maxVersionNo(p.Versions), p.CreatedAt, p.UpdatedAt); err != nil {
+		if p.RememberVariables {
+			remember = 1
+		}
+		if _, err := tx.Exec(`INSERT INTO prompts (id, title, user_prompt, system_prompt, notes, folder_id, favorite, remember_variables, sort_order, version_no, created_at, updated_at)
+			VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?)`, p.ID, p.Title, p.UserPrompt, p.Notes, p.FolderID, fav, remember, p.SortOrder, maxVersionNo(p.Versions), p.CreatedAt, p.UpdatedAt); err != nil {
 			return ImportResult{}, mapConstraintErr(err)
 		}
 		for _, v := range p.Versions {
@@ -525,12 +610,15 @@ func (a *App) mergeImport(file ExportFile) (ImportResult, error) {
 				localFolder = &mapped
 			}
 		}
-		fav := 0
+		fav, remember := 0, 0
 		if p.Favorite {
 			fav = 1
 		}
-		res, err := tx.Exec(`INSERT INTO prompts (title, user_prompt, system_prompt, notes, folder_id, favorite, version_no, created_at, updated_at)
-			VALUES (?, ?, '', ?, ?, ?, ?, ?, ?)`, p.Title, p.UserPrompt, p.Notes, localFolder, fav, maxVersionNo(p.Versions), p.CreatedAt, p.UpdatedAt)
+		if p.RememberVariables {
+			remember = 1
+		}
+		res, err := tx.Exec(`INSERT INTO prompts (title, user_prompt, system_prompt, notes, folder_id, favorite, remember_variables, sort_order, version_no, created_at, updated_at)
+			VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?)`, p.Title, p.UserPrompt, p.Notes, localFolder, fav, remember, p.SortOrder, maxVersionNo(p.Versions), p.CreatedAt, p.UpdatedAt)
 		if err != nil {
 			return ImportResult{}, mapConstraintErr(err)
 		}

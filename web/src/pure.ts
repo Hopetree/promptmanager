@@ -27,6 +27,8 @@ export interface PromptListQueryParams {
   sort?: 'updated' | 'custom';
   limit?: number;
   offset?: number;
+  /** FR-141: ask the server to include folder_counts in one request */
+  includeFolderCounts?: boolean;
 }
 
 /**
@@ -46,6 +48,7 @@ export function buildPromptListQuery(params: PromptListQueryParams): string {
   if (params.sort === 'custom') search.set('sort', params.sort);
   if (params.limit !== undefined) search.set('limit', String(params.limit));
   if (params.offset !== undefined) search.set('offset', String(params.offset));
+  if (params.includeFolderCounts === true) search.set('include', 'folder_counts');
   const query = search.toString();
   return query === '' ? '' : `?${query}`;
 }
@@ -231,19 +234,34 @@ export function formatListDateTime(iso: string | null): string {
 }
 
 /* ============================================================
-   阶段 11：使用优先（复制 / 变量预览 / 卡片摘要）的纯逻辑
+   变量语法（与 Go internal/app/variables.go / 原 src/variable-syntax.ts 同一规则）
    ============================================================ */
 
-/**
- * 占位符正则：与服务端 `src/services/variables.ts` 的 `PLACEHOLDER` **逐字一致**。
- * 契约（BRIEF §6.5）：`{{` + 可选空白 + 名字(1–64，Unicode 字母/数字/_/-) + 可选空白 + `}}`；
- * `\{{name}}` 是转义；`{{name:示例}}` 因 `:` 不在名字字符集内而**不是**变量（FR-41e ⑦）。
- */
-const PM_PLACEHOLDER = /(\\?)\{\{\s*([\p{L}\p{N}_-]{1,64})\s*\}\}/gu;
+/** {{ name }} / {{ name | default(value) }}；\{{name}} 是转义；引号内支持字面 \n。 */
+export const PM_PLACEHOLDER =
+  /(\\?)\{\{\s*([\p{L}\p{N}_-]{1,64})\s*(?:\\?\|\s*default\s*\(([\s\S]*?)\)\s*)?\}\}/gu;
 
-/** 从若干段文本里按**首次出现顺序**提取变量名（去重、跳过转义的）——服务端同规则。 */
-export function extractVariablesLocal(...texts: Array<string | undefined>): string[] {
-  const names: string[] = [];
+export interface VariableScan {
+  variables: string[];
+  defaults: Record<string, string>;
+}
+
+export function parseDefaultText(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.length >= 2) {
+    const first = trimmed[0];
+    if ((first === "'" || first === '"') && first === trimmed[trimmed.length - 1]) {
+      return trimmed.slice(1, -1).replace(/\\n/g, '\n');
+    }
+  }
+  return trimmed;
+}
+
+/** 扫描若干段文本：变量名单（按首次出现顺序、去重、跳过转义）+ 默认值表（首次出现为准）。 */
+export function scanVariablesLocal(...texts: Array<string | undefined>): VariableScan {
+  const variables: string[] = [];
+  const defaults: Record<string, string> = {};
   const seen = new Set<string>();
   for (const text of texts) {
     if (text === undefined || text === '') continue;
@@ -252,10 +270,17 @@ export function extractVariablesLocal(...texts: Array<string | undefined>): stri
       const name = match[2];
       if (name === undefined || seen.has(name)) continue;
       seen.add(name);
-      names.push(name);
+      variables.push(name);
+      const parsed = parseDefaultText(match[3]);
+      if (parsed !== undefined) defaults[name] = parsed;
     }
   }
-  return names;
+  return { variables, defaults };
+}
+
+/** 从若干段文本里按**首次出现顺序**提取变量名（去重、跳过转义的）——服务端同规则。 */
+export function extractVariablesLocal(...texts: Array<string | undefined>): string[] {
+  return scanVariablesLocal(...texts).variables;
 }
 
 /** 这条 prompt 是否含变量（决定"复制"是直接复制还是先弹填值对话框）。 */
@@ -263,32 +288,54 @@ export function hasVariables(...texts: Array<string | undefined>): boolean {
   return extractVariablesLocal(...texts).length > 0;
 }
 
+function normalizeVariableValue(value: string): string {
+  return value.replace(/\r\n?/g, '\n');
+}
+
+export interface VariableRenderResult {
+  text: string;
+  missing: string[];
+}
+
 /**
- * 填变量对话框的**实时预览**：按服务端 `renderVariables` 的规则做替换
- * （提供了字符串值 → 替换；转义 → 去掉反斜杠输出字面量；未提供 → **原样保留**）。
- * 这只是"对服务端给出的变量名做替换"，不是模板引擎（无表达式/循环/函数）。
- * ⚠️ 最终复制仍以服务端 `POST /api/prompts/:id/render` 的返回为准；两者一致性由
- * `tests/variables-preview-parity.test.ts` 逐字符对照。
+ * 渲染：提供字符串值 → 替换（值内 CRLF/CR 归一为 LF）；转义 → 去反斜杠；
+ * 未填但有默认值 → 默认值；未填且无默认值 → 原样保留并列入 missing。
+ * 空串算"已提供"，渲染成空且不回落默认值。
  */
+export function renderVariableText(
+  text: string,
+  values: Record<string, unknown>,
+  defaultsScope?: Record<string, string>,
+): VariableRenderResult {
+  const missing: string[] = [];
+  const seen = new Set<string>();
+  const defaults = defaultsScope ?? scanVariablesLocal(text).defaults;
+  const rendered = text.replace(
+    PM_PLACEHOLDER,
+    (whole: string, escape: string, name: string): string => {
+      if (escape === '\\') return whole.slice(1);
+      const value = Object.prototype.hasOwnProperty.call(values, name) ? values[name] : undefined;
+      if (typeof value === 'string') return normalizeVariableValue(value);
+      const fallback = defaults[name];
+      if (fallback !== undefined) return fallback;
+      if (!seen.has(name)) {
+        seen.add(name);
+        missing.push(name);
+      }
+      return whole;
+    },
+  );
+  return { text: rendered, missing };
+}
+
+/** 填变量对话框/面板的实时预览；最终复制仍以服务端 `/render` 返回为准。 */
 export function previewRender(text: string, values: Record<string, string>): string {
-  return text.replace(PM_PLACEHOLDER, (whole: string, escape: string, name: string) => {
-    if (escape === '\\') return `{{${name}}}`;
-    const value = Object.prototype.hasOwnProperty.call(values, name) ? values[name] : undefined;
-    if (typeof value === 'string') return value;
-    return whole;
-  });
+  return renderVariableText(text, values, scanVariablesLocal(text).defaults).text;
 }
 
 /**
  * 表单原始值 → `POST /api/prompts/:id/render` 的 `values`：**只保留已填写的变量**。
- *
- * BRIEF §6.5 / FR-41e 第 2 条（v15，2026-09-19 用户决定「没填写的变量按照原样输出」）：
- * 服务端对**未提供值**的变量原样保留 `{{name}}` 并列入 `missing`；一旦前端把空串也传下去，
- * 服务端会把它当"提供了值"而替换成空——`{{项目}}` 就被静默吞掉（旧缺陷）。
- * 因此"未填"必须在**进入 values 之前**就被剔除，空串绝不外发。
- *
- * 变量名一律以服务端 `GET /api/prompts/:id/variables` 为准（单一真相源），
- * 这里只做"按服务端给的名单筛掉未填项"，不重新解析 prompt。
+ * 空串/未定义视为未填，避免服务端把 `{{项目}}` 静默替换成空串。
  */
 export function filledValues(variables: string[], raw: Record<string, unknown>): Record<string, string> {
   const out: Record<string, string> = {};
@@ -297,6 +344,86 @@ export function filledValues(variables: string[], raw: Record<string, unknown>):
     if (typeof value === 'string' && value !== '') out[name] = value;
   }
   return out;
+}
+
+// ─────────────────── FR-127 / FR-128：变量记忆（localStorage，键 pm-vars:<id>） ───────────────────
+
+export const VARS_STORAGE_PREFIX = 'pm-vars:';
+
+export interface StorageLike {
+  getItem: (key: string) => string | null;
+  setItem: (key: string, value: string) => void;
+  removeItem: (key: string) => void;
+}
+
+export function varsStorageKey(promptId: number): string {
+  return `${VARS_STORAGE_PREFIX}${String(promptId)}`;
+}
+
+function resolveStorage(storage?: StorageLike): StorageLike | null {
+  if (storage !== undefined) return storage;
+  if (typeof window === 'undefined') return null;
+  return window.localStorage;
+}
+
+export function readRememberedVars(promptId: number, storage?: StorageLike): Record<string, string> {
+  const store = resolveStorage(storage);
+  if (store === null) return {};
+  try {
+    const raw = store.getItem(varsStorageKey(promptId));
+    if (raw === null) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null) return {};
+    const out: Record<string, string> = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof value === 'string') out[key] = value;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function writeRememberedVars(promptId: number, values: Record<string, string>, storage?: StorageLike): void {
+  const store = resolveStorage(storage);
+  if (store === null) return;
+  try {
+    store.setItem(varsStorageKey(promptId), JSON.stringify(values));
+  } catch {
+    /* 隐私模式等场景写不进就算了，不影响复制 */
+  }
+}
+
+export function removeRememberedVars(promptId: number, storage?: StorageLike): void {
+  const store = resolveStorage(storage);
+  if (store === null) return;
+  try {
+    store.removeItem(varsStorageKey(promptId));
+  } catch {
+    /* 删不掉也不影响复制 */
+  }
+}
+
+export function varsDialogTitle(remember: boolean): string {
+  return remember ? '请填写变量值（自动记忆）' : '请填写变量值';
+}
+
+export function missingVariables(
+  variables: string[],
+  values: Record<string, string>,
+  defaults: Record<string, string>,
+): string[] {
+  return variables.filter((name) => (values[name] ?? '') === '' && defaults[name] === undefined);
+}
+
+export function hasAnyFilled(values: Record<string, string>): boolean {
+  return Object.values(values).some((value) => value !== '');
+}
+
+export function varsFormValues(variables: string[], initial: Record<string, string>): Record<string, string> {
+  const formValues: Record<string, string> = {};
+  for (const name of variables) formValues[name] = initial[name] ?? '';
+  return formValues;
 }
 
 /**

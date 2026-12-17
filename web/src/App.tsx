@@ -17,6 +17,7 @@ import {
   writeThemeMode,
 } from './theme-mode';
 import { usePrefersDark } from './use-prefers-dark';
+import { setSessionExpiredHandler } from './session';
 
 type AppRoute = 'workspace' | 'admin';
 
@@ -84,6 +85,8 @@ export default function App() {
     setRoute('workspace');
   }, []);
 
+  useEffect(() => setSessionExpiredHandler(signedOut), [signedOut]);
+
   return (
     <ConfigProvider locale={zhCN} theme={buildTheme(resolvedDark)}>
       <AntdApp>
@@ -132,6 +135,7 @@ function ThemeBridge({ prefersDark, mode }: { prefersDark: boolean; mode: ThemeM
     }
     root.dataset['pmTheme'] = prefersDark ? 'dark' : 'light';
     root.dataset['pmThemeMode'] = mode;
+    root.dataset['theme'] = prefersDark ? 'dark' : 'light';
     root.style.colorScheme = colorSchemeFor(mode);
     document.body.style.margin = '0';
     document.body.style.fontFamily = token.fontFamily;

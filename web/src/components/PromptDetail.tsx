@@ -8,11 +8,12 @@ import {
   HistoryOutlined,
   RobotOutlined,
 } from '@ant-design/icons';
-import { Button, Drawer, Flex, Modal, Popconfirm, Segmented, Select, Space, Switch, Tag, TreeSelect, Typography, theme } from 'antd';
+import { App as AntdApp, Button, Drawer, Flex, Modal, Popconfirm, Segmented, Select, Space, Switch, Tag, TreeSelect, Typography, theme } from 'antd';
 import { Suspense, useRef, useState } from 'react';
 import { buildFolderTree, formatDateTime } from '../pure';
 import type { Folder, Prompt, Tag as PromptTag } from '../types';
 import { LazyMarkdownPreview, LazyVersionPanel } from '../lazy';
+import { writeClipboard } from '../clipboard';
 import FavoriteStar from './FavoriteStar';
 import LazyFallback from './LazyFallback';
 
@@ -75,12 +76,20 @@ export function PromptDetailPanel({
   isMobile = false,
 }: PromptDetailPanelProps) {
   const { token } = theme.useToken();
+  const { message } = AntdApp.useApp();
   const [sourceMode, setSourceMode] = useState(false);
   const [plain, setPlain] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const versionsRef = useRef<HTMLDivElement | null>(null);
 
   const fieldText = prompt.user_prompt;
+
+  /** FR-165: copy raw template source locally (zero network, variables kept verbatim). */
+  const copySource = async (): Promise<void> => {
+    const ok = await writeClipboard(fieldText);
+    if (ok) message.success('已复制源码');
+    else message.warning('浏览器拒绝了剪贴板访问，请手动选中复制');
+  };
 
   /** FR-78：文件夹下拉的选项 —— 「未归类」(value 0) + 全部文件夹树（同编辑器用的 buildFolderTree）。 */
   const folderTreeData = [{ value: 0, title: '未归类', key: 0, children: [] }, ...buildFolderTree(folders)];
@@ -226,6 +235,15 @@ export function PromptDetailPanel({
               {fullscreen ? '退出全屏' : '全屏展开'}
             </Button>
           )}
+          <Button
+            size="small"
+            type="text"
+            icon={<CopyOutlined />}
+            onClick={() => void copySource()}
+            data-testid="pm-detail-copy-source"
+          >
+            复制源码
+          </Button>
         </Flex>
 
         <div data-testid="pm-detail-body">

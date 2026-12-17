@@ -27,9 +27,9 @@ import {
   theme,
 } from 'antd';
 import type { ReactNode } from 'react';
-import { Suspense, useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, describeError } from '../api';
-import { buildFolderTree, formatDateTime } from '../pure';
+import { buildFolderTree, formatDateTime, removeRememberedVars } from '../pure';
 import type { Folder, Prompt, PromptWritable, Tag as PromptTag } from '../types';
 import { LazyMarkdownPreview, LazyVariablePanel, LazyVersionPanel } from '../lazy';
 import FavoriteStar from './FavoriteStar';
@@ -62,6 +62,8 @@ interface PromptEditorProps {
   fullscreen: boolean;
   /** FR-62：切换全屏（同一个按钮进出） */
   onToggleFullscreen: () => void;
+  /** 上报是否有未保存修改，供 outer 的离开确认与 beforeunload 使用 */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 interface EditorForm {
@@ -72,6 +74,19 @@ interface EditorForm {
   folder_id: number | null;
   tags: string[];
   favorite: boolean;
+  remember_variables: boolean;
+}
+
+function serializeForm(values: Partial<EditorForm> | undefined): string {
+  return JSON.stringify({
+    title: values?.title ?? '',
+    user_prompt: values?.user_prompt ?? '',
+    notes: values?.notes ?? '',
+    folder_id: values?.folder_id ?? null,
+    tags: [...(values?.tags ?? [])].sort(),
+    favorite: values?.favorite ?? false,
+    remember_variables: values?.remember_variables ?? true,
+  });
 }
 
 /**
@@ -97,6 +112,7 @@ export default function PromptEditor({
   onUnauthorized,
   fullscreen,
   onToggleFullscreen,
+  onDirtyChange,
 }: PromptEditorProps) {
   const { message } = AntdApp.useApp();
   const { token } = theme.useToken();
@@ -104,6 +120,13 @@ export default function PromptEditor({
   const [form] = Form.useForm<EditorForm>();
   const [submitting, setSubmitting] = useState(false);
   const [versionRefreshKey, setVersionRefreshKey] = useState(0);
+  const [dirty, setDirty] = useState(false);
+  const cleanRef = useRef('');
+  const cleanContentRef = useRef({ title: '', user_prompt: '', notes: '' });
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  useEffect(() => {
+    onDirtyChangeRef.current = onDirtyChange;
+  }, [onDirtyChange]);
   /** FR-62：窄屏 / 移动端全屏退化为单栏时的「编辑 / 预览」二选一 */
   const [fsPane, setFsPane] = useState<'edit' | 'preview'>('edit');
 
@@ -115,9 +138,20 @@ export default function PromptEditor({
   //（不碰任何 Fullscreen API，AC-63 ① 会断言浏览器全屏元素恒为空），
   // 只隐藏内部左栏并把剩余空间 1:1 分给编辑栏与右栏。
 
+  const markClean = useCallback((values: Partial<EditorForm>): void => {
+    cleanRef.current = serializeForm(values);
+    cleanContentRef.current = {
+      title: values.title ?? '',
+      user_prompt: values.user_prompt ?? '',
+      notes: values.notes ?? '',
+    };
+    setDirty(false);
+    onDirtyChangeRef.current?.(false);
+  }, []);
+
   const fill = useCallback(
     (source: Prompt) => {
-      form.setFieldsValue({
+      const values: EditorForm = {
         title: source.title,
         change_note: '',
         user_prompt: source.user_prompt,
@@ -125,14 +159,24 @@ export default function PromptEditor({
         folder_id: source.folder_id,
         tags: source.tags,
         favorite: source.favorite,
-      });
+        remember_variables: source.remember_variables ?? true,
+      };
+      form.setFieldsValue(values);
+      markClean(values);
     },
-    [form],
+    [form, markClean],
   );
 
+  // FR-136: only refill when switching to another prompt (same id keeps unsaved edits).
+  const lastFilled = useRef<Prompt | null>(null);
   useEffect(() => {
+    const previous = lastFilled.current;
+    const sameExistingPrompt = previous !== null && !isNew && previous.id === prompt.id;
+    const sameDraft = previous !== null && isNew && previous === prompt;
+    if (sameExistingPrompt || sameDraft) return;
+    lastFilled.current = prompt;
     fill(prompt);
-  }, [fill, prompt]);
+  }, [fill, isNew, prompt]);
 
   /** 回滚后重新取服务端内容（回滚不改 prompt.id，所以要显式重取）。 */
   const reloadFromServer = useCallback(async (): Promise<void> => {
@@ -159,6 +203,15 @@ export default function PromptEditor({
     } catch {
       return;
     }
+    const contentChanged =
+      !isNew &&
+      (values.title !== cleanContentRef.current.title ||
+        (values.user_prompt ?? '') !== cleanContentRef.current.user_prompt ||
+        (values.notes ?? '') !== cleanContentRef.current.notes);
+    if (!isNew && contentChanged && (values.change_note ?? '').trim() === '') {
+      form.setFields([{ name: 'change_note', errors: ['请用一句话说明本次主要改了什么'] }]);
+      return;
+    }
     const payload: PromptWritable = {
       title: values.title ?? '',
       change_note: values.change_note?.trim() ?? '',
@@ -167,10 +220,15 @@ export default function PromptEditor({
       folder_id: values.folder_id ?? null,
       tags: values.tags ?? [],
       favorite: values.favorite ?? false,
+      remember_variables: values.remember_variables ?? true,
     };
     setSubmitting(true);
     try {
       const updated = isNew ? await api.createPrompt(payload) : await api.updatePrompt(prompt.id, payload);
+      // FR-143: turning memory off from the editor also removes local pm-vars:<id>.
+      if (payload.remember_variables === false) removeRememberedVars(updated.id);
+      form.setFieldsValue({ change_note: '' });
+      markClean(values);
       onSaved(updated);
       setVersionRefreshKey((key) => key + 1);
       message.success(`已保存（v${String(updated.version_no)}）`);
@@ -216,26 +274,33 @@ export default function PromptEditor({
             <Typography.Text style={{ fontSize: 11, color: token.colorTextQuaternary }}>
               v{prompt.version_no} · 更新于 {formatDateTime(prompt.updated_at)}
             </Typography.Text>
+            {dirty ? (
+              <Typography.Text style={{ fontSize: 11, color: token.colorWarning }} data-testid="editor-dirty-badge">
+                有未保存的修改
+              </Typography.Text>
+            ) : null}
           </>
         )}
       </Flex>
-      <Form<EditorForm> form={form} layout="vertical" requiredMark={false}>
+      <Form<EditorForm>
+        form={form}
+        layout="vertical"
+        requiredMark={false}
+        onValuesChange={(_changed, allValues) => {
+          const next = serializeForm(allValues) !== cleanRef.current;
+          setDirty(next);
+          onDirtyChangeRef.current?.(next);
+        }}
+      >
         <Form.Item name="title" label="标题" style={{ marginBottom: 12 }}>
           <Input placeholder="例如：代码评审助手" data-testid="editor-title" />
         </Form.Item>
         <Form.Item
           name="change_note"
           style={{ marginBottom: 12 }}
-          label="版本修改备注（≤30 字，随本次保存的新版本一并保存）"
-          rules={
-            isNew
-              ? [{ max: 30, message: '请简短说明，不超过 30 字' }]
-              : [
-                  { required: true, whitespace: true, message: '请用一句话说明本次主要改了什么' },
-                  { max: 30, message: '请简短说明，不超过 30 字' },
-                ]
-          }
-          extra="简短明了（最多 30 字），记录本次主要改什么，例如：补充安全审查维度 / 精简输出格式"
+          label="版本修改备注（≤30 字；仅内容变化生成新版本时必填）"
+          rules={[{ max: 30, message: '请简短说明，不超过 30 字' }]}
+          extra="只有标题 / 用户提示词 / 备注真的变化时才生成新版本并需要填写备注；例如：补充安全审查维度 / 精简输出格式"
         >
           <Input
             maxLength={30}
@@ -255,8 +320,10 @@ export default function PromptEditor({
                 size="small"
                 icon={<CopyOutlined />}
                 data-testid="editor-copy-user"
-                onClick={() => onCopyText(String(form.getFieldValue('user_prompt') ?? ''), '用户提示词')}
-              />
+                onClick={() => onCopyText(String(form.getFieldValue('user_prompt') ?? ''), '用户提示词源码')}
+              >
+                复制源码
+              </Button>
             </AntdSpace>
           }
         >
@@ -284,9 +351,19 @@ export default function PromptEditor({
             />
           </Form.Item>
         </Flex>
-        <Form.Item name="favorite" label="收藏（置顶到列表）" valuePropName="checked" style={{ marginBottom: 0 }}>
-          <Switch checkedChildren="已收藏" unCheckedChildren="未收藏" />
-        </Form.Item>
+        <Flex gap={24} wrap style={{ marginBottom: 0 }}>
+          <Form.Item name="favorite" label="收藏（置顶到列表）" valuePropName="checked" style={{ marginBottom: 0 }}>
+            <Switch data-testid="editor-favorite" checkedChildren="已收藏" unCheckedChildren="未收藏" />
+          </Form.Item>
+          <Form.Item
+            name="remember_variables"
+            label="记住变量值（下次自动填充）"
+            valuePropName="checked"
+            style={{ marginBottom: 0 }}
+          >
+            <Switch data-testid="editor-remember-variables" checkedChildren="记住" unCheckedChildren="不记住" />
+          </Form.Item>
+        </Flex>
       </Form>
     </Card>
   );
@@ -356,7 +433,18 @@ export default function PromptEditor({
               )}
             </Flex>
             <Flex align="center" gap={8} wrap>
-              {!isNew && <FavoriteStar prompt={prompt} testid={`pm-fav-editor-${String(prompt.id)}`} onToggle={onToggleFavorite} />}
+              {!isNew && (
+                <FavoriteStar
+                  prompt={prompt}
+                  testid={`pm-fav-editor-${String(prompt.id)}`}
+                  onToggle={(target) => {
+                    // 同一条 prompt 不会整体重填表单，但表单里有 favorite 字段；
+                    // 把星标结果同步进表单，避免之后保存把收藏状态改回去。
+                    form.setFieldsValue({ favorite: !target.favorite });
+                    onToggleFavorite(target);
+                  }}
+                />
+              )}
               <Typography.Title level={4} style={{ margin: 0, fontSize: 17, letterSpacing: '-0.015em' }}>
                 {isNew ? '新建 prompt' : prompt.title === '' ? '(无标题)' : prompt.title}
               </Typography.Title>

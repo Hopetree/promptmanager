@@ -13,6 +13,8 @@ export { writeClipboard };
 
 export interface PromptCopier {
   copyText: (text: string, label?: string) => Promise<boolean>;
+  /** FR-165: copy raw template source locally (zero network) */
+  copySource: (text: string, label?: string) => Promise<boolean>;
   copyPrompt: (prompt: Prompt) => Promise<void>;
   copyRendered: (prompt: Prompt, values: Record<string, string>) => Promise<void>;
   varsPrompt: Prompt | null;
@@ -62,6 +64,11 @@ export function usePromptCopy(onUnauthorized: () => void): PromptCopier {
     [message],
   );
 
+  const copySource = useCallback(
+    async (text: string, label = '源码'): Promise<boolean> => copyText(text, label),
+    [copyText],
+  );
+
   const copyPrompt = useCallback(
     async (prompt: Prompt): Promise<void> => {
       if (hasVariables(prompt.user_prompt)) {
@@ -99,6 +106,7 @@ export function usePromptCopy(onUnauthorized: () => void): PromptCopier {
 
   return {
     copyText,
+    copySource,
     copyPrompt,
     copyRendered,
     varsPrompt,

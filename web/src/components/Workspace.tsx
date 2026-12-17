@@ -13,6 +13,9 @@ import PromptDetail, { type PromptMetaPatch } from './PromptDetail';
 import SidebarPanel from './SidebarPanel';
 import UseView, { type UseSort, type UseViewMode } from './UseView';
 import { usePromptCopy } from '../use-copy';
+import { useLatestRequests } from '../use-latest-requests';
+import { useUnsavedGuard } from '../use-unsaved-guard';
+import UnsavedDialog from './UnsavedDialog';
 
 interface WorkspaceProps {
   themeMode: ThemeMode;
@@ -33,6 +36,7 @@ const EMPTY_DRAFT: Prompt = {
   folder_id: null,
   tags: [],
   favorite: false,
+  remember_variables: true,
   created_at: '',
   updated_at: '',
   version_no: 0,
@@ -76,6 +80,15 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
   const isMobile = screens.md === undefined ? window.innerWidth < 768 : !screens.md;
   // 768–1200px：保留「中栏 + 右栏」，左栏收成抽屉（FR-46）；≥1200 三栏同屏
   const isNarrow = !isMobile && (screens.xl === undefined ? window.innerWidth < 1200 : !screens.xl);
+  const req = useLatestRequests();
+  const {
+    asking: discardOpen,
+    reportDirty,
+    requestLeave,
+    keepEditing,
+    discardChanges,
+    reset: resetGuard,
+  } = useUnsavedGuard();
 
   const [view, setView] = useState<'list' | 'editor'>('list');
   const [useSort, setUseSort] = useState<UseSort>(() =>
@@ -103,6 +116,7 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
   const [listError, setListError] = useState<string | null>(null);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [tags, setTags] = useState<Tag[]>([]);
+  const [folderCounts, setFolderCounts] = useState<Record<number, number>>({});
   const [refreshKey, setRefreshKey] = useState(0);
 
   const [editing, setEditing] = useState<Prompt | null>(null);
@@ -151,6 +165,7 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
   );
 
   const loadList = useCallback(async (): Promise<void> => {
+    const seq = req.begin('list');
     setLoading(true);
     try {
       const result = await api.listPrompts({
@@ -161,19 +176,30 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
         sort: filters.sort,
         limit: filters.pageSize,
         offset: (filters.page - 1) * filters.pageSize,
+        includeFolderCounts: true,
       });
+      if (!req.isLatest('list', seq)) return;
       setData(result);
+      const freshById = new Map(result.items.map((item) => [item.id, item]));
+      setSelected((prev) => (prev === null ? prev : freshById.get(prev.id) ?? prev));
+      setDetail((prev) => (prev === null ? prev : freshById.get(prev.id) ?? prev));
+      if (result.folder_counts != null) {
+        setFolderCounts(
+          Object.fromEntries(Object.entries(result.folder_counts).map(([id, n]) => [Number(id), n])),
+        );
+      }
       setListError(null);
     } catch (error) {
+      if (!req.isLatest('list', seq)) return;
       if (error instanceof ApiError && error.status === 401) {
         handleUnauthorized();
         return;
       }
       setListError(describeError(error));
     } finally {
-      setLoading(false);
+      if (req.isLatest('list', seq)) setLoading(false);
     }
-  }, [filters, handleUnauthorized]);
+  }, [filters, handleUnauthorized, req]);
 
   const loadFolders = useCallback(async (): Promise<void> => {
     try {
@@ -199,33 +225,6 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
     void loadFolders();
     void loadTags();
   }, [loadFolders, loadTags, refreshKey]);
-
-  // FR-49 ④：每个文件夹**自身**的条目数（`folder_id` 是精确筛选，含子文件夹的合计在 FolderPanel 内求和）。
-  // 走既有契约（GET /api/prompts?folder_id=N&limit=1 只取 total），不改接口。
-  const [folderCounts, setFolderCounts] = useState<Record<number, number>>({});
-  useEffect(() => {
-    let alive = true;
-    void (async () => {
-      if (folders.length === 0) {
-        if (alive) setFolderCounts({});
-        return;
-      }
-      try {
-        const pairs = await Promise.all(
-          folders.map(async (folder) => {
-            const result = await api.listPrompts({ folderId: folder.id, limit: 1 });
-            return [folder.id, result.total] as const;
-          }),
-        );
-        if (alive) setFolderCounts(Object.fromEntries(pairs));
-      } catch {
-        /* 计数失败不阻塞筛选 */
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [folders, refreshKey]);
 
   useEffect(() => {
     if (filters.folderId !== null && folders.length > 0 && !folders.some((folder) => folder.id === filters.folderId)) {
@@ -345,24 +344,27 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
     setEditing(null);
     setEditorOpen(false);
     setEditorFullscreen(false);
+    resetGuard();
     setView('list');
-  }, []);
+  }, [resetGuard]);
 
   const openEditor = useCallback(
     async (id: number, origin: 'detail' | 'list' = 'list'): Promise<void> => {
+      const seq = req.begin('editor');
       try {
         // 走 GET /api/prompts/:id：拿到最新内容
         const prompt = await api.getPrompt(id);
+        if (!req.isLatest('editor', seq)) return;
         setEditing(prompt);
         setIsNew(false);
         setEditorOrigin(origin);
         if (isMobile) setEditorOpen(true);
         else setView('editor');
       } catch (error) {
-        notify(error);
+        if (req.isLatest('editor', seq)) notify(error);
       }
     },
-    [isMobile, notify],
+    [isMobile, notify, req],
   );
 
   /** FR-55：从编辑器回到"详情"（分栏右栏 / 详情弹层），而不是回列表。 */
@@ -370,23 +372,26 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
     const target = editing;
     setEditorOpen(false);
     setEditorFullscreen(false);
+    resetGuard();
     setView('list');
     if (target === null || target.id === 0) return;
     if (isMobile) setDetail(target);
     else setSelected(target);
-  }, [editing, isMobile]);
+  }, [editing, isMobile, resetGuard]);
 
   const openDetail = useCallback(
     async (prompt: Prompt): Promise<void> => {
+      const seq = req.begin('detail');
       try {
         const fresh = await api.getPrompt(prompt.id);
+        if (!req.isLatest('detail', seq)) return;
         if (!isMobile && viewMode === 'split') setSelected(fresh);
         else setDetail(fresh);
       } catch (error) {
-        notify(error);
+        if (req.isLatest('detail', seq)) notify(error);
       }
     },
-    [isMobile, notify, viewMode],
+    [isMobile, notify, req, viewMode],
   );
 
   /** FR-51：点 logo = 回主页 —— 视图回分栏、清搜索与全部筛选、取消选中、回到列表顶部。 */
@@ -399,31 +404,52 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
     setEditing(null);
     setEditorOpen(false);
     setEditorFullscreen(false);
+    resetGuard();
     setView('list');
     window.scrollTo({ top: 0, behavior: 'auto' });
     document.querySelector<HTMLElement>('.pm-split-list')?.scrollTo({ top: 0 });
+  }, [resetGuard]);
+
+  /** 把服务端回包同步到列表与所有打开的视图（单一数据源派生）。 */
+  const applyPromptUpdate = useCallback((updated: Prompt): void => {
+    setData((prev) =>
+      prev === null
+        ? prev
+        : { ...prev, items: prev.items.map((item) => (item.id === updated.id ? updated : item)) },
+    );
+    const merge = (prev: Prompt | null): Prompt | null =>
+      prev !== null && prev.id === updated.id ? updated : prev;
+    setSelected(merge);
+    setDetail(merge);
+    setEditing(merge);
   }, []);
 
-  /** FR-57：一键收藏 / 取消收藏（走 PUT；见 PROGRESS 记录的"会生成一个版本"的既有语义）。 */
+  /** FR-57：一键收藏 / 取消收藏（FR-129：只改元数据，不生成新版本、不动 updated_at）。 */
   const toggleFavorite = useCallback(
     async (prompt: Prompt): Promise<void> => {
       const next = !prompt.favorite;
       try {
         const updated = await api.updatePrompt(prompt.id, { favorite: next });
         message.success(next ? '已收藏' : '已取消收藏');
-        setData((prev) =>
-          prev === null
-            ? prev
-            : { ...prev, items: prev.items.map((item) => (item.id === updated.id ? { ...item, favorite: updated.favorite } : item)) },
-        );
-        setSelected((prev) => (prev !== null && prev.id === updated.id ? { ...prev, favorite: updated.favorite } : prev));
-        setDetail((prev) => (prev !== null && prev.id === updated.id ? { ...prev, favorite: updated.favorite } : prev));
-        setEditing((prev) => (prev !== null && prev.id === updated.id ? { ...prev, favorite: updated.favorite } : prev));
+        applyPromptUpdate(updated);
       } catch (error) {
         notify(error);
       }
     },
-    [message, notify],
+    [applyPromptUpdate, message, notify],
+  );
+
+  /** FR-127：填值弹窗里的「记住变量值」开关 → 写服务端字段并同步本地视图。 */
+  const setRememberVariables = useCallback(
+    async (prompt: Prompt, remember: boolean): Promise<void> => {
+      try {
+        const updated = await api.updatePrompt(prompt.id, { remember_variables: remember });
+        applyPromptUpdate(updated);
+      } catch (error) {
+        notify(error);
+      }
+    },
+    [applyPromptUpdate, notify],
   );
 
   /**
@@ -435,43 +461,13 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
       try {
         const updated = await api.updatePrompt(prompt.id, patch);
         message.success(patch.folder_id !== undefined ? '已更新文件夹' : '已更新标签');
-        const merge = (prev: Prompt | null): Prompt | null =>
-          prev !== null && prev.id === updated.id
-            ? {
-                ...prev,
-                folder_id: updated.folder_id,
-                tags: updated.tags,
-                version_no: updated.version_no,
-                updated_at: updated.updated_at,
-              }
-            : prev;
-        setSelected(merge);
-        setDetail(merge);
-        setEditing(merge);
-        setData((prev) =>
-          prev === null
-            ? prev
-            : {
-                ...prev,
-                items: prev.items.map((item) =>
-                  item.id === updated.id
-                    ? {
-                        ...item,
-                        folder_id: updated.folder_id,
-                        tags: updated.tags,
-                        version_no: updated.version_no,
-                        updated_at: updated.updated_at,
-                      }
-                    : item,
-                ),
-              },
-        );
+        applyPromptUpdate(updated);
         refresh();
       } catch (error) {
         notify(error);
       }
     },
-    [message, notify, refresh],
+    [applyPromptUpdate, message, notify, refresh],
   );
 
   /**
@@ -563,16 +559,31 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
 
   const overlayOpen = copier.varsPrompt !== null || aiOpen;
 
-  // 快捷键（FR-41c）：/ 聚焦搜索 · Ctrl/Cmd+K 聚焦 · Esc 关详情/关闭编辑器 · ↑↓ 选择 · Enter 复制
+  // 快捷键：/ 聚焦搜索 · Ctrl/Cmd+K 聚焦 · Esc 关详情/离开编辑器 · ↑↓ 选择 · Enter 复制。
+  // 离开编辑器统一走 requestLeave（未保存闸门）；光标与界面显示同源（分栏跟 selected）。
   useEffect(() => {
+    const leaveEditorThen = (action: () => void): void => {
+      if (view === 'editor' || editorOpen) {
+        requestLeave(action);
+        return;
+      }
+      action();
+    };
+    const focusList = (): void => {
+      setView('list');
+      window.setTimeout(focusSearch, 60);
+    };
     const onKeyDown = (event: KeyboardEvent): void => {
       const target = event.target as HTMLElement | null;
       const typing =
         target !== null &&
         (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable === true);
+      // 输入控件里的按键一律交还控件（含 Esc）；确认弹窗开着时也不插队。
+      if (typing) return;
+      if (discardOpen) return;
 
       if (event.key === 'Escape') {
-        // FR-62 退出路径 ②：全屏时 Esc **只退全屏**——不关编辑器、不丢未保存内容、不触发"返回"
+        // 全屏时 Esc 只退全屏，不关编辑器、不丢未保存内容。
         if (editorFullscreen) {
           setEditorFullscreen(false);
           return;
@@ -582,38 +593,67 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
           return;
         }
         if (overlayOpen) return;
-        if (view === 'editor' || editorOpen) closeEditor();
+        if (view === 'editor' || editorOpen) requestLeave(closeEditor);
         return;
       }
       if ((event.ctrlKey || event.metaKey) && (event.key === 'k' || event.key === 'K')) {
         event.preventDefault();
-        setView('list');
-        window.setTimeout(focusSearch, 60);
+        leaveEditorThen(focusList);
         return;
       }
-      if (typing) return;
       if (event.key === '/') {
         event.preventDefault();
-        if (view !== 'list') setView('list');
-        window.setTimeout(focusSearch, 60);
+        leaveEditorThen(focusList);
         return;
       }
       if (view !== 'list') return;
-      const list = data?.items ?? [];
+      const list = orderedItems;
+      if (list.length === 0) return;
+      const splitMode = viewMode === 'split' && !isMobile;
+      const currentIndex = (() => {
+        if (splitMode && selected !== null) {
+          const idx = list.findIndex((prompt) => prompt.id === selected.id);
+          if (idx >= 0) return idx;
+        }
+        return Math.min(Math.max(activeIndex, 0), list.length - 1);
+      })();
+      const moveTo = (next: number): void => {
+        setActiveIndex(next);
+        if (splitMode) {
+          const prompt = list[next];
+          if (prompt !== undefined) setSelected(prompt);
+        }
+      };
       if (event.key === 'ArrowDown') {
         event.preventDefault();
-        setActiveIndex((index) => Math.min(index + 1, Math.max(list.length - 1, 0)));
+        moveTo(Math.min(currentIndex + 1, list.length - 1));
       } else if (event.key === 'ArrowUp') {
         event.preventDefault();
-        setActiveIndex((index) => Math.max(index - 1, 0));
+        moveTo(Math.max(currentIndex - 1, 0));
       } else if (event.key === 'Enter') {
-        const targetPrompt = list[activeIndex];
+        const targetPrompt = splitMode ? (selected ?? list[currentIndex]) : list[currentIndex];
         if (targetPrompt !== undefined) void copier.copyPrompt(targetPrompt);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeIndex, closeEditor, copier, data, detail, editorFullscreen, editorOpen, focusSearch, overlayOpen, view]);
+  }, [
+    activeIndex,
+    closeEditor,
+    copier,
+    detail,
+    discardOpen,
+    editorFullscreen,
+    editorOpen,
+    focusSearch,
+    isMobile,
+    orderedItems,
+    overlayOpen,
+    requestLeave,
+    selected,
+    view,
+    viewMode,
+  ]);
 
   const folderName = (id: number | null): string => {
     if (id === null) return '未归类';
@@ -626,7 +666,13 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
       size="small"
       title={
         <Flex align="center" gap={6}>
-          <Button type="text" size="small" icon={<ArrowLeftOutlined />} onClick={closeEditor} aria-label="返回列表" />
+          <Button
+            type="text"
+            size="small"
+            icon={<ArrowLeftOutlined />}
+            onClick={() => requestLeave(closeEditor)}
+            aria-label="返回列表"
+          />
           <Typography.Text style={{ fontSize: 12, fontWeight: 600 }}>Prompt 列表</Typography.Text>
         </Flex>
       }
@@ -646,7 +692,10 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
         locale={{ emptyText: '没有匹配的 prompt' }}
         renderItem={(prompt) => (
           <List.Item
-            onClick={() => void openEditor(prompt.id)}
+            onClick={() => {
+              if (prompt.id === editing?.id && !isNew) return;
+              requestLeave(() => void openEditor(prompt.id));
+            }}
             style={{
               cursor: 'pointer',
               padding: '8px 6px',
@@ -708,11 +757,12 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
           tags={tags}
           isMobile={isMobile}
           left={isMobile ? undefined : editorList}
-          onClose={closeEditor}
-          onBackToDetail={backToDetail}
+          onClose={() => requestLeave(closeEditor)}
+          onBackToDetail={() => requestLeave(backToDetail)}
+          onDirtyChange={reportDirty}
           onSaved={(prompt) => {
             setIsNew(false);
-            setEditing(prompt);
+            applyPromptUpdate(prompt);
             refresh();
           }}
           onDeleted={() => {
@@ -736,11 +786,11 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
         isMobile={isMobile}
         showFilters={isMobile || isNarrow}
         onOpenFilters={() => setSiderOpen(true)}
-        onCreate={createPrompt}
-        onOpenAdmin={onOpenAdmin}
+        onCreate={() => requestLeave(createPrompt)}
+        onOpenAdmin={() => requestLeave(onOpenAdmin)}
         onOpenAI={openAIGeneral}
-        onLogout={logout}
-        onGoHome={goHome}
+        onLogout={() => requestLeave(logout)}
+        onGoHome={() => requestLeave(goHome)}
       />
 
       {/*
@@ -817,7 +867,7 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
           open={editorOpen}
           placement="right"
           width="100%"
-          onClose={closeEditor}
+          onClose={() => requestLeave(closeEditor)}
           /* FR-62：全屏时 Esc 归"退出全屏"管，抽屉不得抢走 Esc 去关编辑器 */
           keyboard={!editorFullscreen}
           closable={!editorFullscreen}
@@ -862,7 +912,7 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
               onDataChanged={handleAiDataChanged}
               onOpenModelConfig={() => {
                 setAiOpen(false);
-                onOpenAdmin();
+                requestLeave(onOpenAdmin);
               }}
               {...(aiPrompt === null
                 ? {}
@@ -913,9 +963,11 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
             busy={copier.busyId !== null}
             onCancel={copier.closeVars}
             onConfirm={(prompt, values) => void copier.copyRendered(prompt, values)}
+            onRememberChange={(prompt, remember) => void setRememberVariables(prompt, remember)}
           />
         </Suspense>
       )}
+      <UnsavedDialog open={discardOpen} onKeep={keepEditing} onDiscard={discardChanges} />
     </Layout>
   );
 }

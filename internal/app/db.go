@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,11 +34,26 @@ type App struct {
 	flood   map[string][]time.Time
 }
 
+// secureDatabaseFiles mirrors FR-155: pm.db and its WAL/SHM sidecars contain the full
+// prompt text and must be 0600. Pre-creating WAL/SHM avoids SQLite creating them as 0644;
+// existing files are chmod'ed too (never truncating an in-use WAL).
+func secureDatabaseFiles(dbPath string) {
+	for _, file := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
+		if f, err := os.OpenFile(file, os.O_CREATE|os.O_RDWR, 0o600); err == nil {
+			_ = f.Chmod(0o600)
+			_ = f.Close()
+		} else {
+			_ = os.Chmod(file, 0o600)
+		}
+	}
+}
+
 func New(cfg Config) (*App, error) {
 	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
 		return nil, err
 	}
 	dbPath := filepath.Join(cfg.DataDir, "pm.db")
+	secureDatabaseFiles(dbPath)
 	dsn := "file:" + dbPath + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -48,11 +64,13 @@ func New(cfg Config) (*App, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	secureDatabaseFiles(dbPath)
 	a := &App{cfg: cfg, db: db}
 	if err := a.migrate(); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
+	secureDatabaseFiles(dbPath)
 	if err := a.setupHTTP(); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -87,6 +105,8 @@ var legacyV2MigrationMap = map[string]legacyV2Target{
 	"015_remove_usage_stats.sql":         {18, "018_remove_usage_stats.sql"},
 }
 
+var migrationFileRe = regexp.MustCompile(`^([0-9]{3})_[^/]+\.sql$`)
+
 func loadMigrationFiles() ([]migrationFile, error) {
 	entries, err := fs.ReadDir(migrations.Files, ".")
 	if err != nil {
@@ -95,22 +115,16 @@ func loadMigrationFiles() ([]migrationFile, error) {
 	files := make([]migrationFile, 0, len(entries))
 	for _, entry := range entries {
 		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".sql") {
+		if entry.IsDir() || !strings.HasSuffix(strings.ToLower(name), ".sql") {
 			continue
 		}
-		prefix := ""
-		for _, r := range name {
-			if r < '0' || r > '9' {
-				break
-			}
-			prefix += string(r)
+		m := migrationFileRe.FindStringSubmatch(name)
+		if m == nil {
+			return nil, fmt.Errorf("迁移文件名不符合 NNN_*.sql 命名规范：%s（必须三位数字前缀 + 下划线 + .sql）", name)
 		}
-		if prefix == "" {
-			continue
-		}
-		version, err := strconv.Atoi(prefix)
+		version, err := strconv.Atoi(m[1])
 		if err != nil {
-			continue
+			return nil, err
 		}
 		raw, err := migrations.Files.ReadFile(name)
 		if err != nil {
@@ -286,14 +300,95 @@ func (a *App) reconcileLegacyMigrationRows(files []migrationFile) error {
 	return tx.Commit()
 }
 
-func (a *App) backfillMigrationChecksums(files []migrationFile) {
-	if !queryHasColumn(a.db, "schema_migrations", "checksum") {
-		return
+// verifyAppliedMigrations mirrors FR-144: detect deleted/renamed/tampered applied
+// migrations before applying new ones, and backfill NULL checksums exactly once.
+func (a *App) verifyAppliedMigrations(files []migrationFile) error {
+	hasChecksum := queryHasColumn(a.db, "schema_migrations", "checksum")
+	type appliedRow struct {
+		version  int
+		name     string
+		checksum sql.NullString
+	}
+	rows, err := a.db.Query(`SELECT version, name FROM schema_migrations ORDER BY version ASC`)
+	if err != nil {
+		return err
+	}
+	var byVersion map[int]appliedRow
+	if hasChecksum {
+		byVersion = map[int]appliedRow{}
+		query := `SELECT version, name, checksum FROM schema_migrations ORDER BY version ASC`
+		rows.Close()
+		rows, err = a.db.Query(query)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var r appliedRow
+			if err := rows.Scan(&r.version, &r.name, &r.checksum); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			byVersion[r.version] = r
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+	} else {
+		byVersion = map[int]appliedRow{}
+		for rows.Next() {
+			var r appliedRow
+			if err := rows.Scan(&r.version, &r.name); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			byVersion[r.version] = r
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+	}
+	_ = rows.Close()
+	fileByVersion := map[int]migrationFile{}
+	maxVersion := 0
+	for _, f := range files {
+		fileByVersion[f.version] = f
+		if f.version > maxVersion {
+			maxVersion = f.version
+		}
+	}
+	for _, r := range byVersion {
+		if r.version > maxVersion {
+			continue // database is newer than this binary; downgrade is not a deletion
+		}
+		if _, ok := fileByVersion[r.version]; !ok {
+			return fmt.Errorf("已应用的迁移文件不见了：%s（版本 %d）。已应用的迁移不能删除，请恢复文件（要变更就新增迁移）。", r.name, r.version)
+		}
+	}
+	if !hasChecksum {
+		return nil
 	}
 	for _, f := range files {
-		_, _ = a.db.Exec(`UPDATE schema_migrations SET checksum = ? WHERE version = ? AND name = ? AND checksum IS NULL`,
-			migrationChecksum(f.raw), f.version, f.name)
+		r, ok := byVersion[f.version]
+		if !ok {
+			continue
+		}
+		if r.name != f.name {
+			return fmt.Errorf("已应用的迁移文件名与记录不符：记录是 %s，目录里是 %s。已应用的迁移不许改名，请改回原名（要变更就新增迁移）。", r.name, f.name)
+		}
+		actual := migrationChecksum(f.raw)
+		if !r.checksum.Valid {
+			if _, err := a.db.Exec(`UPDATE schema_migrations SET checksum = ? WHERE version = ?`, actual, f.version); err != nil {
+				return err
+			}
+			continue
+		}
+		if r.checksum.String != actual {
+			return fmt.Errorf("已应用的迁移文件被改动过：%s（记录 checksum %s，实际 %s）。请恢复原文件，或新增迁移来做变更。", f.name, r.checksum.String, actual)
+		}
 	}
+	return nil
 }
 
 func (a *App) migrate() error {
@@ -309,6 +404,9 @@ func (a *App) migrate() error {
 		return err
 	}
 	if err := a.reconcileLegacyMigrationRows(files); err != nil {
+		return err
+	}
+	if err := a.verifyAppliedMigrations(files); err != nil {
 		return err
 	}
 	done := map[int]bool{}
@@ -347,7 +445,9 @@ func (a *App) migrate() error {
 		}
 		done[m.version] = true
 	}
-	a.backfillMigrationChecksums(files)
+	if err := a.verifyAppliedMigrations(files); err != nil {
+		return err
+	}
 	_ = a.db.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&a.schemaV)
 	return nil
 }

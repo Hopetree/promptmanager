@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const Version = "2.0.1"
+const Version = "2.1.0"
 
 // Config is the runtime configuration (environment variable table preserved from the Node build).
 type Config struct {
@@ -79,8 +79,8 @@ func LoadConfig() (Config, error) {
 	}
 	cfg.PublicOrigin = envString("PUBLIC_ORIGIN")
 	if cfg.PublicOrigin != "" {
-		if !validOrigin(cfg.PublicOrigin) {
-			return cfg, fmt.Errorf("配置错误：PUBLIC_ORIGIN 必须是形如 https://host[:port] 的 origin（不带路径），实际 %q", cfg.PublicOrigin)
+		if !validPublicOrigin(cfg.PublicOrigin) {
+			return cfg, fmt.Errorf("配置错误：PUBLIC_ORIGIN 只接受 https://host[:port] 形态（不带路径），实际 %q。公网 HTTPS 反代请填公开地址（cookie 会自动加 Secure 并下发 HSTS）；内网 HTTP 访问请把 PUBLIC_ORIGIN 留空。", cfg.PublicOrigin)
 		}
 	}
 	cfg.TrustProxy = false
@@ -125,6 +125,20 @@ func validOrigin(value string) bool {
 		return false
 	}
 	return u.Path == "" && u.RawQuery == "" && u.Fragment == ""
+}
+
+// validPublicOrigin mirrors FR-156: PUBLIC_ORIGIN only accepts https://host[:port].
+// Cookie Secure/HSTS/config validation all share isHttpsOrigin.
+func validPublicOrigin(value string) bool {
+	u, err := url.Parse(value)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return false
+	}
+	return u.Path == "" && u.RawQuery == "" && u.Fragment == ""
+}
+
+func isHttpsOrigin(origin string) bool {
+	return origin != "" && validPublicOrigin(origin)
 }
 
 func nowIso() string {

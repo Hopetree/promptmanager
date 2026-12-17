@@ -10,11 +10,17 @@
 - **管理后台**：`web/src/components/AdminView.tsx`（`/admin` 独立页面 + 左侧菜单），面板在 `AdminPanels.tsx` / `ChatPanel.tsx`。
 - **提示词定向对话**：`ChatPanel` 支持 `promptId/promptTitle`；`POST /api/llm/chat` 新会话可带 `prompt_id`，后端把提示词 id 注入 system prompt；`GET /api/llm/conversations?prompt_id=N` 按提示词筛选；`GET .../messages` 返回 `pending_actions` 以恢复待确认卡片。
 - **字段语义**：`user_prompt` 是唯一会被复制给 Agent 执行的完整自包含提示词，也是变量提取与渲染的唯一来源。`system_prompt` 已彻底弃用（仅保留数据库旧列兼容，不展示、不进 API/工具、不复制、不渲染、不作为优化约束，提示词更新时自动清空）；优化要求只以用户在定向对话里当次说的内容为准。
-- **AI 助手系统提示词**：全局系统提示词与提示词定向对话附加规则存放在 `ai_assistant_settings`（迁移 010），通过 `GET/PUT /api/llm/assistant-settings` 与管理后台「模型配置」管理；定向模板支持 `{{prompt_id}}` / `{{prompt_title}}` 占位符；不要再把运行时系统提示词写死在代码里（代码中的常量仅作缺省与恢复默认）。
-- **版本修改备注**：`prompt_versions.change_note`（迁移 011，最多 30 字，迁移 013 同步默认 AI 提示词约定）随版本持久化；创建/更新提示词的 `change_note` 字段写入新版本，回滚/批量操作自动生成简短备注；版本列表、diff 对比、详情均显示该备注；导出/导入随版本保留。
+- **AI 助手系统提示词**：全局系统提示词与提示词定向对话附加规则存放在 `ai_assistant_settings`（迁移 013），通过 `GET/PUT /api/llm/assistant-settings` 与管理后台「模型配置」管理；定向模板支持 `{{prompt_id}}` / `{{prompt_title}}` 占位符；不要再把运行时系统提示词写死在代码里（代码中的常量仅作缺省与恢复默认）。
+- **变量语法**：`{{变量名}}` 与 `{{变量名 | default(默认值)}}`（竖线可转义为 `\|`；两端成对引号内原样保留空白并把字面 `\n` 转为真实换行）；`GET /api/prompts/:id/variables` 返回 `variables` 与 `defaults`，`POST .../render` 未填回落默认值、显式空串渲染成空；变量值 CRLF/CR 统一归一为 LF；前端 `web/src/pure.ts` 与服务端 `internal/app/variables.go` 语义保持一致。`Prompt` 的 `remember_variables` 开关默认真（服务端字段），变量值本身仍只存浏览器 localStorage `pm-vars:<id>`；关闭时删除本地记忆、弹窗不预填。
+- **版本生成规则（FR-129）**：只有内容字段（`title` / `user_prompt` / `notes`；`system_prompt` 已弃用不参与）真的变化时才 `version_no + 1`、写版本快照并更新 `updated_at`；收藏/移动/标签/变量记忆开关/排序不产生版本；回滚内容与当前一致时不产生新版本。`prompt_versions.change_note`（迁移 014/015/016，最多 30 字）随版本持久化，创建/更新必填口径仅针对会生成新版本的更新；回滚自动生成简短备注；导出/导入随版本保留。
+- **变量记忆与填值**：填值弹窗与编辑器变量面板均为多行 TextArea；有默认值的变量可留空并显示「可留空」；填值弹窗「清空」清表单并删本地记忆；编辑器保存关闭记忆时也删本地残留。
+- **复制源码 / Markdown**：详情正文工具行与编辑器字段旁「复制源码」零请求复制模板原文（保留变量）；Markdown 预览使用 Chroma 输出 `hljs-*` 类名 + `web/src/styles/markdown.css` 主题变量（`--pm-code-*`），代码高亮跟随应用明暗主题。
+- **列表文件夹计数**：`GET /api/prompts?include=folder_counts` 单请求返回 `folder_counts`（含后代子文件夹计数），前端不再对每个文件夹发 N+1 请求。
+- **前端稳健性**：未保存离开保护（`useUnsavedGuard` + `UnsavedDialog`，覆盖返回/面包屑/列表切换/新建/登出/管理跳转/Ctrl+K/`/`/Esc 与 `beforeunload`，确认弹窗打开时其他快捷键不插队）；编辑器只在切换条目时重填表单；请求竞态「最后一次发出者赢」；401 由 `web/src/session.ts` 单点通知退出；错误文案优先服务端 message/details。
 - **已移除使用统计**：`usage_events` 表已删除，`api_tokens.last_used_at` 已删除；不再记录/返回提示词取用次数或最近使用时间，不提供使用统计菜单/接口/MCP 工具；复制、渲染、详情查看与 MCP 调用都不写统计副作用。
 - **会话管理**：管理后台「AI 会话管理」(`web/src/components/AdminConversations.tsx`) 全局列出 `llm_conversations`（含 message_count / 绑定提示词），支持按最后更新时间用 RangePicker 自定义日期范围筛选（位于列表标题栏），支持单个/批量删除、清理空会话、按天清理；`ai_assistant_settings.conversation_retention_days`（默认 90，0=不限）与 `max_messages_per_conversation`（默认 200，0=不限）由 `GET/PUT /api/llm/assistant-settings` 管理；`cmd/promptmanager serve` 启动时及每小时执行 `App.Maintenance()`，清理过期登录会话、旧 `login_attempts`、过期 AI 会话并按用户轮次边界裁剪超长会话消息（存在待确认动作时跳过裁剪）。
 - **认证与加密**：`pm_sid` 会话 cookie、Bearer API Token（read/write scope）、Argon2id、AES-256-GCM 均与旧 1.x 数据格式兼容。
+- **安全与兼容约束**：`PUBLIC_ORIGIN` 只接受 `https://host[:port]`（内网 HTTP 留空），cookie Secure/HSTS 同一判据；`/api/*` 响应带 `Cache-Control: no-store` 及安全响应头；`pm.db`/`-wal`/`-shm` 与密钥/快照统一 0600；迁移启动时校验已应用文件的文件名与 checksum（被改动/改名/删除时报错，不静默分叉），导入与 HTTP 写路径使用同一套字段长度/数量/版本号唯一校验；同步 HTTP 客户端禁用重定向并限制响应体；导出/导入保留 `remember_variables` 与 `sort_order`，老文件缺省为默认记住 / 0。
 
 ## 常用命令
 

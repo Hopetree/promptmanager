@@ -1,9 +1,9 @@
-# PromptManager 2.0
+# PromptManager 2.1
 
 **轻量、自托管、数据自持的 Prompt 管理器。** Go 单二进制 + SQLite + React/antd 前端，一个进程、一个端口、一个数据库文件；内置完整 MCP 工具面与基于大模型的对话式管理。
 
 - **部署零依赖**：Docker 最终镜像为 distroless 静态镜像，容器里只有一个 Go 进程（无 Node、无 shell）。
-- **数据兼容**：沿用 SQLite（WAL、FTS5 trigram），启动时自动执行内嵌迁移到 v18；原 1.x 的 `pm.db`、账号口令、API Token、同步配置可直接继续使用。
+- **数据兼容**：沿用 SQLite（WAL、FTS5 trigram），启动时自动执行内嵌迁移到 v18 并校验已应用迁移的 checksum；原 1.x 的 `pm.db`、账号口令、API Token、同步配置、提示词/版本/变量记忆设置/自定义排序可直接继续使用。数据库与 WAL/SHM 文件权限自动收紧为 0600。
 - **前端**：React 19 + antd 6 + Vite，构建产物内嵌进 Go 二进制。
 - **字段语义**：`user_prompt` 是唯一复制给 Agent 执行的完整自包含内容，也是变量提取/渲染的唯一来源；优化要求只以定向对话中用户当次说的内容为准。旧版 `system_prompt` 已彻底弃用（仅保留数据库旧列兼容，不展示、不进 API/工具、不参与复制/渲染）。
 - **不记录使用统计**：没有取用次数/通道统计/最近使用时间；查看、渲染、复制、MCP 调用均不写统计记录。
@@ -16,13 +16,13 @@
 ```bash
 docker compose up -d --build
 # 或者直接：
-docker build -t promptmanager:2.0.1 .
-docker run -d --name promptmanager -p 8767:8767 -v "$PWD/data:/data" promptmanager:2.0.1
+docker build -t promptmanager:2.1.0 .
+docker run -d --name promptmanager -p 8767:8767 -v "$PWD/data:/data" promptmanager:2.1.0
 
 # 首次设置管理员口令（从 stdin 读取，不进入环境变量、不进镜像）
 printf '%s\n' '你的强口令' | docker exec -i promptmanager /app/promptmanager user set-password --username admin
 
-curl -s http://127.0.0.1:8767/healthz   # {"status":"ok","version":"2.0.1"}
+curl -s http://127.0.0.1:8767/healthz   # {"status":"ok","version":"2.1.0"}
 ```
 
 > 容器内以 nonroot（uid 65532）运行；使用宿主目录挂载时请确保目录属主可写：`sudo chown -R 65532:65532 ./data`。
@@ -46,9 +46,13 @@ DATA_DIR=./data PORT=8767 ./dist/promptmanager serve
 
 - 三种视图：分栏 / 表格 / 卡片；拖拽排序、批量收藏/移动/删除
 - 中文全文检索（FTS5 trigram + 两字词 LIKE 兜底）
-- 提示词编辑、Markdown 预览、模板变量 `{{变量名}}` 与渲染复制
-- 保存时填写版本修改备注（最多 30 字，随版本保存，在版本表格 / 对比 / 详情中展示）
-- 版本历史（最多保留最近 10 版）、版本差异与一键回滚
+- 提示词编辑、Markdown 预览（主题化排版与代码高亮）、模板变量 `{{变量名}}` / 默认值 `{{变量名 | default(默认值)}}`（引号内支持字面 `\n`）与多行变量值渲染复制（Windows CRLF 自动归一为 LF）
+- 每个提示词可设置「记住变量值」开关（默认记住；关闭时删除本地 `localStorage` 记忆并停止自动填充）；填值弹窗支持一键清空
+- 「复制源码」入口（详情正文工具行 / 编辑器字段旁）：零请求复制模板原文，保留 `{{变量}}`
+- 只有内容字段（标题 / 用户提示词 / 备注）真的变化才生成新版本并更新 `updated_at`；收藏、移动、标签、变量记忆开关、拖拽排序不产生新版本
+- 保存时填写版本修改备注（最多 30 字，随版本保存，在版本表格 / 对比 / 详情中展示；仅内容变化生成新版本时必填）
+- 版本历史（最多保留最近 10 版）、版本差异与一键回滚（内容与当前一致时回滚不产生新版本）
+- 导出/导入保留 `remember_variables` 与提示词 `sort_order`，并校验字段长度、重复版本号等；列表接口 `include=folder_counts` 单请求返回全部文件夹计数
 - 文件夹树、标签、收藏
 - 顶栏 `AI 助手` 打开对话抽屉；`管理` 进入独立管理后台
 
@@ -96,7 +100,7 @@ DATA_DIR=./data PORT=8767 ./dist/promptmanager serve
 | `LOGIN_WINDOW_SECONDS` | `60` | 登录失败统计窗口 |
 | `CORS_ORIGINS` | 空 | 精确 origin 白名单，逗号分隔；禁止 `*` |
 | `TRUST_PROXY` | `false` | 有反向代理时设 `1`，来源 IP 取 `X-Forwarded-For` |
-| `PUBLIC_ORIGIN` | 空 | 对外 origin（如 `https://pm.example.com`）；设置后 cookie 加 `Secure`，并作为 MCP 端点/同步实例默认来源 |
+| `PUBLIC_ORIGIN` | 空 | 对外 HTTPS origin（只接受 `https://host[:port]`，如 `https://pm.example.com`）；设置后 cookie 加 `Secure` 并下发 HSTS，也作为 MCP 端点/同步实例默认来源。内网 HTTP 访问请留空 |
 | `TOKEN_ENC_KEY` | 空 | 可选，64 位 hex 的 32 字节加密密钥；缺省自动生成 `<DATA_DIR>/token-enc.key`（0600） |
 | `SYNC_GITHUB_API_BASE` | `https://api.github.com` | 远程同步 GitHub API 基地址（测试可注入） |
 

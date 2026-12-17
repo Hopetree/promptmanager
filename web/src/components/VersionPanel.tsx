@@ -118,8 +118,13 @@ export default function VersionPanel({ promptId, refreshKey, onRollbackDone, onU
   const rollback = async (versionNo: number): Promise<void> => {
     if (promptId === null) return;
     try {
-      await api.rollback(promptId, versionNo);
-      message.success(`已回滚到 v${String(versionNo)}（已生成新版本）`);
+      const latestVersionNo = versions[versions.length - 1]?.version_no ?? 0;
+      const updated = await api.rollback(promptId, versionNo);
+      if (updated.version_no > latestVersionNo) {
+        message.success(`已回滚到 v${String(versionNo)}（已生成新版本）`);
+      } else {
+        message.info(`当前内容已是 v${String(versionNo)}，无需生成新版本`);
+      }
       onRollbackDone();
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {

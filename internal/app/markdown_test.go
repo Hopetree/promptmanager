@@ -6,9 +6,9 @@ import (
 )
 
 func TestRenderMarkdownFormatsAndSanitizes(t *testing.T) {
-	input := "# 标题\n\n- **加粗**\n- `行内代码`\n\n```go\nfmt.Println(\"<tag>\")\n```\n\n<script>alert(1)</script>\n\n[危险](javascript:alert(1))"
+	input := "# 标题\n\n- **加粗**\n- `行内代码`\n\n```go\npackage main\nfmt.Println(\"<tag>\")\n```\n\n<script>alert(1)</script>\n\n[危险](javascript:alert(1))"
 	got := renderMarkdown(input)
-	for _, want := range []string{"<h1>标题</h1>", "<strong>加粗</strong>", "<code>行内代码</code>", `class="language-go"`, "fmt.Println"} {
+	for _, want := range []string{"<h1>标题</h1>", "<strong>加粗</strong>", "<code>行内代码</code>", `class="hljs language-go"`, "hljs-keyword", "hljs-title", "Println", "&lt;tag&gt;"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("rendered html missing %q:\n%s", want, got)
 		}

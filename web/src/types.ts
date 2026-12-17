@@ -8,6 +8,7 @@ export interface Prompt {
   folder_id: number | null;
   tags: string[];
   favorite: boolean;
+  remember_variables: boolean;
   created_at: string;
   updated_at: string;
   version_no: number;
@@ -18,6 +19,8 @@ export interface PromptListResponse {
   limit: number;
   offset: number;
   items: Prompt[];
+  /** FR-141：只有请求 `include=folder_counts` 才存在；计数失败时是 null */
+  folder_counts?: Record<string, number> | null;
 }
 
 /** POST/PUT 的可写字段（BRIEF §6.1） */
@@ -28,6 +31,7 @@ export interface PromptWritable {
   folder_id?: number | null;
   tags?: string[];
   favorite?: boolean;
+  remember_variables?: boolean;
   /** 版本修改备注：随本次保存生成的新版本一起保存 */
   change_note?: string;
 }

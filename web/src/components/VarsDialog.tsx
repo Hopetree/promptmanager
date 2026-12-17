@@ -1,8 +1,18 @@
 import { CopyOutlined, ThunderboltOutlined } from '@ant-design/icons';
-import { Alert, Button, Flex, Form, Input, Modal, Space, Spin, Tag, Typography, theme } from 'antd';
-import { useCallback, useEffect, useState } from 'react';
-import { api, ApiError, describeError } from '../api';
-import { filledValues, previewRender } from '../pure';
+import { Alert, Button, Checkbox, Flex, Form, Input, Modal, Space, Spin, Tag, Typography, theme } from 'antd';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api, describeError } from '../api';
+import {
+  filledValues,
+  hasAnyFilled,
+  missingVariables,
+  previewRender,
+  readRememberedVars,
+  removeRememberedVars,
+  varsDialogTitle,
+  varsFormValues,
+  writeRememberedVars,
+} from '../pure';
 import type { Prompt } from '../types';
 
 interface VarsDialogProps {
@@ -10,97 +20,91 @@ interface VarsDialogProps {
   prompt: Prompt | null;
   busy: boolean;
   onCancel: () => void;
-  /** 点「复制结果」：由调用方走服务端 /render（记取用）并写剪贴板 */
+  /** 点「复制结果」：由调用方走服务端 /render 并写剪贴板 */
   onConfirm: (prompt: Prompt, values: Record<string, string>) => void;
+  /** 取消/勾选「记住变量值」⇒ 调用方 PUT 服务端字段并同步本地视图 */
+  onRememberChange?: (prompt: Prompt, remember: boolean) => void;
 }
 
-/** 变量值按 prompt 记忆（FR-41e 第 2 条「自动记忆」）——localStorage，不新增接口。 */
-const storageKey = (promptId: number): string => `pm-vars:${String(promptId)}`;
-
-function readRemembered(promptId: number): Record<string, string> {
-  try {
-    const raw = window.localStorage.getItem(storageKey(promptId));
-    if (raw === null) return {};
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== 'object' || parsed === null) return {};
-    const out: Record<string, string> = {};
-    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof value === 'string') out[key] = value;
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-function writeRemembered(promptId: number, values: Record<string, string>): void {
-  try {
-    window.localStorage.setItem(storageKey(promptId), JSON.stringify(values));
-  } catch {
-    /* 隐私模式等场景写不进就算了，不影响复制 */
-  }
-}
-
-/**
- * 填变量对话框（FR-41e 第 2 条 / AC-33b）：
- * 「请填写变量值（自动记忆）」+ 每个变量一个输入框（`pm-var-input-<name>`）+
- * 实时预览（`pm-vars-preview`）+ 底部「取消」/「复制结果」。
- * 预览用 `previewRender`（与服务端 `/render` 同规则，见 tests/variables-preview-parity.test.ts）；
- * **最终复制以服务端渲染结果为准**。
- */
-export default function VarsDialog({ prompt, busy, onCancel, onConfirm }: VarsDialogProps) {
+/** 填变量对话框：变量值支持多行代码片段、默认值、CRLF 归一（由统一语法实现）。 */
+export default function VarsDialog({ prompt, busy, onCancel, onConfirm, onRememberChange }: VarsDialogProps) {
   const { token } = theme.useToken();
   const [form] = Form.useForm<Record<string, string>>();
   const [variables, setVariables] = useState<string[] | null>(null);
+  const [defaults, setDefaults] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
+  const [remember, setRemember] = useState(true);
+  const loadingIdRef = useRef<number | null>(null);
+  const loadedIdRef = useRef<number | null>(null);
 
-  const load = useCallback(async (target: Prompt): Promise<void> => {
-    setVariables(null);
-    setError(null);
-    try {
-      const response = await api.variables(target.id);
-      const remembered = readRemembered(target.id);
-      setVariables(response.variables);
-      // 只预填**记忆里真的有的**值：未填的变量保持"未提供"，
-      // 这样预览会原样显示 `{{项目}}`（与服务端一致），而不是先看到占位符凭空消失。
-      const initial = filledValues(response.variables, remembered);
-      setValues(initial);
-      form.setFieldsValue(initial);
-    } catch (caught) {
-      if (caught instanceof ApiError && caught.status === 401) {
-        setError('会话已失效，请重新登录');
-        return;
+  const load = useCallback(
+    async (target: Prompt): Promise<void> => {
+      loadingIdRef.current = target.id;
+      setVariables(null);
+      setDefaults({});
+      setError(null);
+      const wantsMemory = target.remember_variables ?? true;
+      setRemember(wantsMemory);
+      try {
+        const response = await api.variables(target.id);
+        if (loadingIdRef.current !== target.id) return;
+        // 不记住就绝不预填（读都不读）
+        const remembered = wantsMemory ? readRememberedVars(target.id) : {};
+        const initial = filledValues(response.variables, remembered);
+        setVariables(response.variables);
+        setDefaults(response.defaults ?? {});
+        setValues(initial);
+        form.setFieldsValue(varsFormValues(response.variables, initial));
+      } catch (caught) {
+        if (loadingIdRef.current === target.id) setError(describeError(caught));
       }
-      setError(describeError(caught));
-    }
-  }, [form]);
+    },
+    [form],
+  );
 
+  // 只在换了一条 prompt 时加载；同一条的属性更新（收藏/记住开关）不得重置用户已填值。
   useEffect(() => {
-    if (prompt !== null) void load(prompt);
+    if (prompt === null) {
+      loadedIdRef.current = null;
+      loadingIdRef.current = null;
+      return;
+    }
+    if (loadedIdRef.current === prompt.id) return;
+    loadedIdRef.current = prompt.id;
+    void load(prompt);
   }, [load, prompt]);
 
   if (prompt === null) return null;
 
   const preview = previewRender(prompt.user_prompt, values);
-  // 变量名单来自服务端 `/variables`（单一真相源，不在前端另解析 prompt）；
-  // `values` 只含已填项（`filledValues` 已剔除空串），因此"不在 values 里" == 未填。
-  const missing = (variables ?? []).filter((name) => values[name] === undefined);
+  const missing = missingVariables(variables ?? [], values, defaults);
+
+  const toggleRemember = (next: boolean): void => {
+    setRemember(next);
+    if (!next) removeRememberedVars(prompt.id);
+    onRememberChange?.(prompt, next);
+  };
 
   const confirm = (): void => {
-    writeRemembered(prompt.id, values);
+    if (remember) writeRememberedVars(prompt.id, values);
+    else removeRememberedVars(prompt.id);
     onConfirm(prompt, values);
+  };
+
+  const clear = (): void => {
+    form.resetFields();
+    setValues({});
+    removeRememberedVars(prompt.id);
   };
 
   return (
     <Modal
       open
       onCancel={onCancel}
-      /* FR-81：宽、高各加大 ≥15%（改前实测 640×398 → 760×≥477；基线见 tools/ac-stage27.sh 的 AC82_BASELINE_*）。
-         所有触发位置（分栏 / 表格 / 卡片 / 编辑器）共用这一个组件，改一处即全生效。 */
       width={760}
-      title="请填写变量值（自动记忆）"
-      styles={{ body: { paddingTop: 8, minHeight: 360 } }}
+      title={varsDialogTitle(remember)}
+      styles={{ body: { paddingTop: 8, minHeight: 360, maxHeight: 'calc(100vh - 240px)', overflowY: 'auto' } }}
       footer={
         <Flex justify="space-between" align="center" gap={8}>
           <Typography.Text
@@ -113,6 +117,9 @@ export default function VarsDialog({ prompt, busy, onCancel, onConfirm }: VarsDi
             </span>
           </Typography.Text>
           <Space>
+            <Button onClick={clear} disabled={!hasAnyFilled(values)} data-testid="pm-vars-clear">
+              清空
+            </Button>
             <Button onClick={onCancel}>取消</Button>
             <Button type="primary" icon={<CopyOutlined />} loading={busy} onClick={confirm} data-testid="pm-vars-confirm">
               复制结果
@@ -126,6 +133,15 @@ export default function VarsDialog({ prompt, busy, onCancel, onConfirm }: VarsDi
           {prompt.title === '' ? '(无标题)' : prompt.title} · <span className="pm-mono">#{String(prompt.id)}</span>
         </Typography.Text>
 
+        <Checkbox
+          checked={remember}
+          disabled={variables === null}
+          onChange={(event) => toggleRemember(event.target.checked)}
+          data-testid="pm-vars-remember"
+        >
+          记住这些变量值（下次自动填充）
+        </Checkbox>
+
         {error !== null && <Alert type="error" showIcon message={error} />}
 
         {variables === null && error === null && (
@@ -138,12 +154,11 @@ export default function VarsDialog({ prompt, busy, onCancel, onConfirm }: VarsDi
 
         {variables !== null && (
           <>
+            {variables.length === 0 && <Alert type="info" showIcon message="这条 prompt 没有变量，可直接复制结果。" />}
             <Form
               form={form}
               layout="vertical"
               onValuesChange={(_changed, all) => {
-                // 只把已填写的变量放进 values；未填的（空串/undefined）一律剔除，
-                // 服务端才会按 §6.5 把它们原样保留成 `{{name}}`。
                 setValues(filledValues(variables, all as Record<string, unknown>));
               }}
             >
@@ -152,10 +167,14 @@ export default function VarsDialog({ prompt, busy, onCancel, onConfirm }: VarsDi
                   <Form.Item
                     key={name}
                     name={name}
-                    label={name}
+                    label={defaults[name] !== undefined ? `${name}（可留空）` : name}
                     style={{ flex: '1 1 240px', minWidth: 200, marginBottom: 8 }}
                   >
-                    <Input placeholder={`{{${name}}} 的值`} data-testid={`pm-var-input-${name}`} />
+                    <Input.TextArea
+                      autoSize={{ minRows: 1, maxRows: 10 }}
+                      placeholder={defaults[name] !== undefined ? `留空则用默认值：${defaults[name]}` : `{{${name}}} 的值`}
+                      data-testid={`pm-var-input-${name}`}
+                    />
                   </Form.Item>
                 ))}
               </Flex>
@@ -180,7 +199,7 @@ export default function VarsDialog({ prompt, busy, onCancel, onConfirm }: VarsDi
                 className="pm-mono"
                 style={{
                   maxHeight: 280,
-                  overflow: 'auto',
+                  overflowY: 'auto',
                   whiteSpace: 'pre-wrap',
                   wordBreak: 'break-word',
                   padding: 12,

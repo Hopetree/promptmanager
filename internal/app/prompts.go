@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -34,9 +33,11 @@ type Prompt struct {
 	FolderID     *int64   `json:"folder_id"`
 	Tags         []string `json:"tags"`
 	Favorite     bool     `json:"favorite"`
-	CreatedAt    string   `json:"created_at"`
-	UpdatedAt    string   `json:"updated_at"`
-	VersionNo    int      `json:"version_no"`
+	// FR-127: 是否记住此提示词的变量值（变量值本身只存浏览器 localStorage）
+	RememberVariables bool   `json:"remember_variables"`
+	CreatedAt         string `json:"created_at"`
+	UpdatedAt         string `json:"updated_at"`
+	VersionNo         int    `json:"version_no"`
 }
 
 type PromptListResult struct {
@@ -54,15 +55,16 @@ type VersionSummary struct {
 }
 
 type PromptInput struct {
-	Title       *string
-	UserPrompt  *string
-	Notes       *string
-	FolderIDSet bool
-	FolderID    *int64
-	TagsSet     bool
-	Tags        []string
-	Favorite    *bool
-	ChangeNote  *string
+	Title             *string
+	UserPrompt        *string
+	Notes             *string
+	FolderIDSet       bool
+	FolderID          *int64
+	TagsSet           bool
+	Tags              []string
+	Favorite          *bool
+	RememberVariables *bool
+	ChangeNote        *string
 }
 
 type ListParams struct {
@@ -114,8 +116,12 @@ func parsePromptInput(raw map[string]json.RawMessage) (PromptInput, error) {
 			if err := json.Unmarshal(value, &s); err != nil {
 				return in, invalidBody(map[string]any{"path": key, "message": "必须是字符串"})
 			}
-			if utf8.RuneCountInString(s) > 200000 {
-				return in, invalidBody(map[string]any{"path": key, "message": "文本过长"})
+			limit := 200000
+			if key == "title" {
+				limit = 500
+			}
+			if utf8.RuneCountInString(s) > limit {
+				return in, invalidBody(map[string]any{"path": key, "message": fmt.Sprintf("长度不能超过 %d 个字符", limit)})
 			}
 			switch key {
 			case "title":
@@ -141,6 +147,11 @@ func parsePromptInput(raw map[string]json.RawMessage) (PromptInput, error) {
 			if err := json.Unmarshal(value, &tags); err != nil || len(tags) > 50 {
 				return in, invalidBody(map[string]any{"path": "tags", "message": "必须是字符串数组（最多 50 个）"})
 			}
+			for _, tag := range tags {
+				if utf8.RuneCountInString(tag) > 64 {
+					return in, invalidBody(map[string]any{"path": "tags", "message": "标签名不能超过 64 个字符"})
+				}
+			}
 			in.TagsSet = true
 			in.Tags = tags
 		case "favorite":
@@ -149,6 +160,12 @@ func parsePromptInput(raw map[string]json.RawMessage) (PromptInput, error) {
 				return in, invalidBody(map[string]any{"path": "favorite", "message": "必须是布尔值"})
 			}
 			in.Favorite = &b
+		case "remember_variables":
+			var b bool
+			if err := json.Unmarshal(value, &b); err != nil {
+				return in, invalidBody(map[string]any{"path": "remember_variables", "message": "必须是布尔值"})
+			}
+			in.RememberVariables = &b
 		case "change_note":
 			var note string
 			if err := json.Unmarshal(value, &note); err != nil {
@@ -192,19 +209,20 @@ func (a *App) tagsByPrompt(ids []int64) map[int64][]string {
 }
 
 const promptColumns = `p.id, p.title, p.user_prompt, p.notes, p.folder_id, p.favorite,
-	p.created_at, p.updated_at, p.version_no`
+	p.remember_variables, p.created_at, p.updated_at, p.version_no`
 
 func scanPrompt(s scanner) (Prompt, error) {
 	var p Prompt
 	var folderID sql.NullInt64
-	var favorite int
+	var favorite, remember int
 	err := s.Scan(&p.ID, &p.Title, &p.UserPrompt, &p.Notes, &folderID, &favorite,
-		&p.CreatedAt, &p.UpdatedAt, &p.VersionNo)
+		&remember, &p.CreatedAt, &p.UpdatedAt, &p.VersionNo)
 	if err != nil {
 		return p, err
 	}
 	p.FolderID = nullInt(folderID)
 	p.Favorite = favorite != 0
+	p.RememberVariables = remember != 0
 	p.Tags = []string{}
 	return p, nil
 }
@@ -369,14 +387,18 @@ func (a *App) createPrompt(in PromptInput) (Prompt, error) {
 	if in.Favorite != nil && *in.Favorite {
 		favorite = 1
 	}
+	remember := 1
+	if in.RememberVariables != nil && !*in.RememberVariables {
+		remember = 0
+	}
 	now := nowIso()
 	tx, err := a.db.Begin()
 	if err != nil {
 		return Prompt{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.Exec(`INSERT INTO prompts (title, user_prompt, system_prompt, notes, folder_id, favorite, version_no, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`, title, userPrompt, systemPrompt, notes, in.FolderID, favorite, now, now)
+	res, err := tx.Exec(`INSERT INTO prompts (title, user_prompt, system_prompt, notes, folder_id, favorite, remember_variables, version_no, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`, title, userPrompt, systemPrompt, notes, in.FolderID, favorite, remember, now, now)
 	if err != nil {
 		return Prompt{}, mapConstraintErr(err)
 	}
@@ -417,14 +439,22 @@ func mapConstraintErr(err error) error {
 }
 
 func (a *App) updatePrompt(id int64, in PromptInput) (Prompt, error) {
-	cur, err := a.getPrompt(id)
+	now := nowIso()
+	tx, err := a.db.Begin()
 	if err != nil {
 		return Prompt{}, err
 	}
-	if cur == nil {
+	defer func() { _ = tx.Rollback() }()
+
+	curRow := tx.QueryRow(`SELECT `+promptColumns+` FROM prompts p WHERE p.id = ?`, id)
+	cur, err := scanPrompt(curRow)
+	if errors.Is(err, sql.ErrNoRows) {
 		return Prompt{}, notFound()
 	}
-	next := *cur
+	if err != nil {
+		return Prompt{}, err
+	}
+	next := cur
 	if in.Title != nil {
 		next.Title = *in.Title
 	}
@@ -443,29 +473,40 @@ func (a *App) updatePrompt(id int64, in PromptInput) (Prompt, error) {
 	if in.Favorite != nil {
 		next.Favorite = *in.Favorite
 	}
-	next.SystemPrompt = "" // 已弃用字段：更新时清空旧数据
-	next.VersionNo = cur.VersionNo + 1
-	now := nowIso()
+	if in.RememberVariables != nil {
+		next.RememberVariables = *in.RememberVariables
+	}
+	// FR-129: version_no / updated_at only change when content fields (title, user_prompt, notes)
+	// really change. Metadata (folder/tags/favorite/remember_variables) never creates a version.
+	contentChanged := cur.Title != next.Title || cur.UserPrompt != next.UserPrompt || cur.Notes != next.Notes
+	if contentChanged {
+		next.VersionNo = cur.VersionNo + 1
+		next.UpdatedAt = now
+	} else {
+		next.VersionNo = cur.VersionNo
+		next.UpdatedAt = cur.UpdatedAt
+	}
 	fav := 0
 	if next.Favorite {
 		fav = 1
 	}
-	tx, err := a.db.Begin()
-	if err != nil {
-		return Prompt{}, err
+	remember := 0
+	if next.RememberVariables {
+		remember = 1
 	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.Exec(`UPDATE prompts SET title=?, user_prompt=?, system_prompt=?, notes=?, folder_id=?, favorite=?, version_no=?, updated_at=? WHERE id=?`,
-		next.Title, next.UserPrompt, next.SystemPrompt, next.Notes, next.FolderID, fav, next.VersionNo, now, id); err != nil {
+	if _, err := tx.Exec(`UPDATE prompts SET title=?, user_prompt=?, system_prompt='', notes=?, folder_id=?, favorite=?, remember_variables=?, version_no=?, updated_at=? WHERE id=?`,
+		next.Title, next.UserPrompt, next.Notes, next.FolderID, fav, remember, next.VersionNo, next.UpdatedAt, id); err != nil {
 		return Prompt{}, mapConstraintErr(err)
 	}
-	updateNote := changeNoteFromInput(in, "更新提示词")
-	if _, err := tx.Exec(`INSERT INTO prompt_versions (prompt_id, version_no, title, user_prompt, system_prompt, notes, change_note, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, next.VersionNo, next.Title, next.UserPrompt, next.SystemPrompt, next.Notes, updateNote, now); err != nil {
-		return Prompt{}, err
-	}
-	if err := pruneVersions(tx, id); err != nil {
-		return Prompt{}, err
+	if contentChanged {
+		updateNote := changeNoteFromInput(in, "更新提示词")
+		if _, err := tx.Exec(`INSERT INTO prompt_versions (prompt_id, version_no, title, user_prompt, system_prompt, notes, change_note, created_at)
+			VALUES (?, ?, ?, ?, '', ?, ?, ?)`, id, next.VersionNo, next.Title, next.UserPrompt, next.Notes, updateNote, now); err != nil {
+			return Prompt{}, err
+		}
+		if err := pruneVersions(tx, id); err != nil {
+			return Prompt{}, err
+		}
 	}
 	if in.TagsSet {
 		if _, err := tx.Exec(`DELETE FROM prompt_tags WHERE prompt_id = ?`, id); err != nil {
@@ -524,24 +565,20 @@ func (a *App) bulkPrompts(action string, ids []int64, folderIDSet bool, folderID
 	for i, id := range ids {
 		args[i] = id
 	}
-	rows, err := a.db.Query(`SELECT id, title, user_prompt, system_prompt, notes, version_no FROM prompts WHERE id IN (`+placeholders+`)`, args...)
+	rows, err := a.db.Query(`SELECT id FROM prompts WHERE id IN (`+placeholders+`)`, args...)
 	if err != nil {
 		return nil, err
 	}
-	type row struct {
-		id, version                int64
-		title, user, system, notes string
-	}
-	found := map[int64]row{}
+	known := map[int64]bool{}
 	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.id, &r.title, &r.user, &r.system, &r.notes, &r.version); err == nil {
-			found[r.id] = r
+		var id int64
+		if rows.Scan(&id) == nil {
+			known[id] = true
 		}
 	}
 	_ = rows.Close()
 	for _, id := range ids {
-		if _, ok := found[id]; !ok {
+		if !known[id] {
 			return nil, invalidBody(map[string]any{"path": "ids", "message": fmt.Sprintf("以下 prompt id 不存在：%d", id)})
 		}
 	}
@@ -556,7 +593,6 @@ func (a *App) bulkPrompts(action string, ids []int64, folderIDSet bool, folderID
 	if action != "favorite" && action != "move" && action != "delete" {
 		return nil, invalidBody(map[string]any{"path": "action", "message": "action 只能是 favorite / move / delete"})
 	}
-	now := nowIso()
 	tx, err := a.db.Begin()
 	if err != nil {
 		return nil, err
@@ -567,27 +603,16 @@ func (a *App) bulkPrompts(action string, ids []int64, folderIDSet bool, folderID
 			return nil, err
 		}
 	} else {
+		// FR-129: favorite / move are metadata operations: never create a version or touch updated_at.
 		for _, id := range ids {
-			r := found[id]
 			if action == "favorite" {
-				if _, err := tx.Exec(`UPDATE prompts SET favorite=1, version_no=version_no+1, updated_at=? WHERE id=?`, now, id); err != nil {
+				if _, err := tx.Exec(`UPDATE prompts SET favorite=1 WHERE id=?`, id); err != nil {
 					return nil, err
 				}
 			} else {
-				if _, err := tx.Exec(`UPDATE prompts SET folder_id=?, version_no=version_no+1, updated_at=? WHERE id=?`, folderID, now, id); err != nil {
+				if _, err := tx.Exec(`UPDATE prompts SET folder_id=? WHERE id=?`, folderID, id); err != nil {
 					return nil, err
 				}
-			}
-			bulkNote := "批量收藏"
-			if action == "move" {
-				bulkNote = "批量移动"
-			}
-			if _, err := tx.Exec(`INSERT INTO prompt_versions (prompt_id, version_no, title, user_prompt, system_prompt, notes, change_note, created_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, r.version+1, r.title, r.user, r.system, r.notes, bulkNote, now); err != nil {
-				return nil, err
-			}
-			if err := pruneVersions(tx, id); err != nil {
-				return nil, err
 			}
 		}
 	}
@@ -757,27 +782,39 @@ func (a *App) diffVersions(promptID int64, from, to int) (string, error) {
 }
 
 func (a *App) rollbackToVersion(promptID int64, versionNo int) (Prompt, error) {
-	cur, err := a.getPrompt(promptID)
-	if err != nil {
-		return Prompt{}, err
-	}
-	if cur == nil {
-		return Prompt{}, notFound()
-	}
-	snap, err := a.selectVersion(promptID, versionNo)
-	if err != nil {
-		return Prompt{}, err
-	}
-	if snap == nil {
-		return Prompt{}, notFound()
-	}
-	next := cur.VersionNo + 1
-	now := nowIso()
 	tx, err := a.db.Begin()
 	if err != nil {
 		return Prompt{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	cur, err := scanPrompt(tx.QueryRow(`SELECT `+promptColumns+` FROM prompts p WHERE p.id = ?`, promptID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Prompt{}, notFound()
+	}
+	if err != nil {
+		return Prompt{}, err
+	}
+	var snap versionRow
+	err = tx.QueryRow(`SELECT version_no, title, user_prompt, system_prompt, notes, created_at
+		FROM prompt_versions WHERE prompt_id = ? AND version_no = ?`, promptID, versionNo).
+		Scan(&snap.versionNo, &snap.title, &snap.userPrompt, &snap.systemPrompt, &snap.notes, &snap.createdAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Prompt{}, notFound()
+	}
+	if err != nil {
+		return Prompt{}, err
+	}
+	// FR-129: rollback only creates a new version when the restored content really differs.
+	if cur.Title == snap.title && cur.UserPrompt == snap.userPrompt && cur.Notes == snap.notes {
+		_ = tx.Rollback()
+		p, err := a.getPrompt(promptID)
+		if err != nil || p == nil {
+			return Prompt{}, notFound()
+		}
+		return *p, nil
+	}
+	next := cur.VersionNo + 1
+	now := nowIso()
 	if _, err := tx.Exec(`UPDATE prompts SET title=?, user_prompt=?, system_prompt='', notes=?, version_no=?, updated_at=? WHERE id=?`,
 		snap.title, snap.userPrompt, snap.notes, next, now, promptID); err != nil {
 		return Prompt{}, err
@@ -797,64 +834,4 @@ func (a *App) rollbackToVersion(promptID int64, versionNo int) (Prompt, error) {
 		return Prompt{}, notFound()
 	}
 	return *p, nil
-}
-
-// ---- variables & render ----
-
-var placeholderRe = regexp.MustCompile(`(\\?)\{\{\s*([\p{L}\p{N}_-]{1,64})\s*\}\}`)
-
-func extractVariables(texts ...string) []string {
-	names := []string{}
-	seen := map[string]bool{}
-	for _, text := range texts {
-		for _, m := range placeholderRe.FindAllStringSubmatch(text, -1) {
-			if len(m) < 3 || m[1] == `\` {
-				continue
-			}
-			name := m[2]
-			if !seen[name] {
-				seen[name] = true
-				names = append(names, name)
-			}
-		}
-	}
-	return names
-}
-
-func renderVariables(text string, values map[string]any) (string, []string) {
-	missing := []string{}
-	seen := map[string]bool{}
-	render := func(whole string, escape string, name string) string {
-		if escape == `\` {
-			return "{{" + name + "}}"
-		}
-		if raw, ok := values[name]; ok {
-			if s, ok := raw.(string); ok {
-				return s
-			}
-		}
-		if !seen[name] {
-			seen[name] = true
-			missing = append(missing, name)
-		}
-		return whole
-	}
-	var b strings.Builder
-	last := 0
-	for _, idx := range placeholderRe.FindAllStringSubmatchIndex(text, -1) {
-		b.WriteString(text[last:idx[0]])
-		whole := text[idx[0]:idx[1]]
-		escape := ""
-		if idx[2] >= 0 {
-			escape = text[idx[2]:idx[3]]
-		}
-		name := ""
-		if idx[4] >= 0 {
-			name = text[idx[4]:idx[5]]
-		}
-		b.WriteString(render(whole, escape, name))
-		last = idx[1]
-	}
-	b.WriteString(text[last:])
-	return b.String(), missing
 }
