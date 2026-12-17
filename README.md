@@ -6,6 +6,7 @@
 - **数据兼容**：沿用原 SQLite 结构（WAL、FTS5 trigram），启动时自动执行内嵌迁移；原 1.x 的 `pm.db`、账号口令、API 令牌与 GitHub 同步配置可直接继续使用。
 - **前端**：React 19 + antd 6 + Vite（构建产物内嵌进 Go 二进制）。
 - **大模型**：配置任意 OpenAI 兼容接口，在「AI 助手」中通过对话创建、更新、移动、打标签、回滚提示词；删除/回滚等破坏性操作需二次确认。
+- **不记录使用统计**：没有取用次数/通道统计/最近使用时间，复制、渲染、查看、MCP 调用不写统计记录，提示词列表与详情不有使用统计数据。
 - **字段语义**：`user_prompt` 是唯一复制给 Agent 执行的完整自包含内容，也是变量提取/渲染的唯一来源；优化要求只以定向对话中用户当次说的内容为准；旧版 `system_prompt` 已彻底弃用（仅保留数据库旧列兼容，不展示、不进 API、不参与复制/渲染/优化）。
 - **MCP**：Streamable HTTP（`POST /mcp`）与 stdio（`promptmanager mcp`）共用一套工具注册表；管理后台提供可视化 MCP 功能清单与接入配置。
 
@@ -49,7 +50,7 @@ DATA_DIR=./data PORT=8767 ./dist/promptmanager serve
 - 提示词编辑、Markdown 预览、模板变量 `{{变量名}}` 与渲染复制
 - 每次保存生成新版本时可填写一句简短的「版本修改备注」（最多 30 字），随版本历史保存，在版本表格 / 对比 / 详情中展示
 - 版本历史（最多保留最近 10 版）、版本差异与一键回滚
-- 文件夹树、标签、收藏、使用统计
+- 文件夹树、标签、收藏
 - 顶栏 `AI 助手` 打开对话抽屉；`管理` 进入独立管理后台
 
 ### 独立管理后台 `/admin`
@@ -66,7 +67,6 @@ DATA_DIR=./data PORT=8767 ./dist/promptmanager serve
 > 服务启动及每小时自动清理：过期登录会话、旧登录尝试记录、超过保留天数未更新的 AI 会话；单会话消息超过上限时按用户轮次边界裁剪旧消息；待确认动作未处理完的会话暂不裁剪消息。
 | MCP 接入 | 端点、认证方式、HTTP / stdio 客户端配置、完整工具清单（只读/写入/破坏性、参数 schema） |
 | API 令牌 | 创建只读/读写令牌、复制明文、切换权限、撤销、永久删除 |
-| 使用统计 | 最近 7/30/90 天取用次数、通道分布、Top 提示词（仅复制/渲染/MCP 计入） |
 | 数据与同步 | 导入/导出全量 JSON；手动推/拉到 GitHub 私有仓库 |
 | 系统信息 | 版本与运行形态、修改密码、登出、命令行维护示例 |
 
@@ -74,8 +74,8 @@ DATA_DIR=./data PORT=8767 ./dist/promptmanager serve
 
 - HTTP 端点：`POST http://<host>:8767/mcp`（无状态 Streamable HTTP，`Authorization: Bearer <API Token>`）
 - stdio：`PM_API_URL=http://127.0.0.1:8767 PM_API_TOKEN=pm_... promptmanager mcp`
-- 工具面（共 21 个）：
-  - 只读：`prompt_search` `prompt_get` `prompt_render` `prompt_versions` `prompt_version_diff` `folder_list` `tag_list` `usage_summary`
+- 工具面（共 20 个）：
+  - 只读：`prompt_search` `prompt_get` `prompt_render` `prompt_versions` `prompt_version_diff` `folder_list` `tag_list`
   - 写入：`prompt_create` `prompt_update` `prompt_delete` `prompt_bulk` `prompt_reorder` `prompt_version_rollback` `folder_create` `folder_update` `folder_delete` `folder_reorder` `tag_create` `tag_rename` `tag_delete`
 - 只读令牌只能调用只读工具；写入需 `write` 令牌。令牌、同步配置、模型配置、改密码与账号管理不暴露给 MCP / LLM。
 
@@ -125,7 +125,7 @@ promptmanager version
 ## 从 1.x 升级
 
 1. 备份 `DATA_DIR/pm.db`（建议连同 `-wal` / `-shm` 或先导出 JSON）。
-2. 停旧服务，使用新 Go 镜像/二进制指向同一 `DATA_DIR` 启动；服务启动时自动迁移到 schema v14（新增 `llm_*`、对话绑定提示词 `prompt_id`、`ai_assistant_settings` 系统提示词与保留策略配置、随版本保存的 `change_note` 版本修改备注）。
+2. 停旧服务，使用新 Go 镜像/二进制指向同一 `DATA_DIR` 启动；服务启动时自动迁移到 schema v15（新增 `llm_*`、对话绑定提示词 `prompt_id`、`ai_assistant_settings` 系统提示词与保留策略配置、随版本保存的 `change_note` 版本修改备注；v15 移除使用统计表与令牌最近使用时间字段）。
 3. 原有管理员用户名口令、会话、API Token（含 `token_enc` 密文）、文件夹/标签/提示词/版本、同步配置保持不变。
 4. 旧 `node bin/pm.mjs ...` 命令替换为 `promptmanager ...`；旧 Node 服务不再需要。
 

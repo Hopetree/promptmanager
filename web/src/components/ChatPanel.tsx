@@ -82,7 +82,6 @@ const READ_ONLY_TOOLS = new Set([
   'prompt_version_diff',
   'folder_list',
   'tag_list',
-  'usage_summary',
 ]);
 
 function pretty(value: unknown): string {

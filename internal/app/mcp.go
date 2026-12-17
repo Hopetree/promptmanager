@@ -215,13 +215,13 @@ func (a *App) tools() []Tool {
 	return []Tool{
 		{
 			Name: "prompt_search", Title: "检索提示词", Group: "提示词", Scope: "read",
-			Description: "按关键词、文件夹、标签、收藏筛选提示词，返回 id、标题、标签、更新时间与取用统计（不含正文）。",
+			Description: "按关键词、文件夹、标签、收藏筛选提示词，返回 id、标题、标签与更新时间（不含正文）。",
 			InputSchema: schemaObj(map[string]any{
 				"q":         propString("关键词（中文可用；为空表示不过滤）"),
 				"folder_id": propNullable([]string{"integer", "null"}, "文件夹 id（包含全部后代文件夹）；null 表示不限"),
 				"tag":       propNullable([]string{"string", "null"}, "标签名；null 表示不限"),
 				"favorite":  propNullable([]string{"boolean", "null"}, "仅看收藏"),
-				"sort":      map[string]any{"type": "string", "enum": []string{"updated", "recent_used", "custom"}, "description": "排序方式"},
+				"sort":      map[string]any{"type": "string", "enum": []string{"updated", "custom"}, "description": "排序方式（updated=最近更新，custom=自定义顺序）"},
 				"limit":     propInt("返回条数（1-200，默认 20）"),
 				"offset":    propInt("偏移量，默认 0"),
 			}),
@@ -283,7 +283,6 @@ func (a *App) tools() []Tool {
 					items = append(items, map[string]any{
 						"id": p.ID, "title": p.Title, "folder_id": p.FolderID, "tags": p.Tags,
 						"favorite": p.Favorite, "updated_at": p.UpdatedAt, "version_no": p.VersionNo,
-						"use_count": p.UseCount, "last_used_at": p.LastUsedAt,
 					})
 				}
 				return map[string]any{"total": result.Total, "limit": result.Limit, "offset": result.Offset, "items": items}, nil
@@ -291,7 +290,7 @@ func (a *App) tools() []Tool {
 		},
 		{
 			Name: "prompt_get", Title: "获取提示词详情", Group: "提示词", Scope: "read",
-			Description: "按 id 取提示词完整内容（用户提示词、系统提示词、备注、标签、变量列表）。本次查看会记入使用留痕。",
+			Description: "按 id 取提示词完整内容（用户提示词、备注、标签、变量列表）。",
 			InputSchema: schemaObj(map[string]any{"id": propInt("prompt id")}, "id"),
 			Handler: func(p Principal, args map[string]any) (any, error) {
 				id, _, err := argInt(args, "id")
@@ -305,13 +304,12 @@ func (a *App) tools() []Tool {
 				if prompt == nil {
 					return nil, notFound()
 				}
-				_ = a.recordUsageKind(id, p, "view")
 				return map[string]any{"prompt": prompt, "variables": extractVariables(prompt.UserPrompt)}, nil
 			},
 		},
 		{
 			Name: "prompt_render", Title: "渲染提示词", Group: "提示词", Scope: "read",
-			Description: "用给定变量值渲染 user_prompt（唯一复制执行内容）中的 {{变量}} 得到成品文本；未提供的变量原样保留并列入 missing。本次取用会记入使用记录。",
+			Description: "用给定变量值渲染 user_prompt（唯一复制执行内容）中的 {{变量}} 得到成品文本；未提供的变量原样保留并列入 missing。",
 			InputSchema: schemaObj(map[string]any{
 				"id":     propInt("prompt id"),
 				"values": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "变量名到字符串值的映射"},
@@ -333,7 +331,6 @@ func (a *App) tools() []Tool {
 					values = raw
 				}
 				user, missing := renderVariables(prompt.UserPrompt, values)
-				_ = a.recordUsage(id, p)
 				return map[string]any{"user_prompt": user, "missing": missing}, nil
 			},
 		},
@@ -667,25 +664,6 @@ func (a *App) tools() []Tool {
 					return nil, err
 				}
 				return map[string]any{"deleted": id}, nil
-			},
-		},
-		{
-			Name: "usage_summary", Title: "取用统计", Group: "统计", Scope: "read",
-			Description: "汇总最近 N 天的取用次数（按通道与最常取用的提示词）。",
-			InputSchema: schemaObj(map[string]any{"days": propInt("统计窗口天数，默认 30")}),
-			Handler: func(p Principal, args map[string]any) (any, error) {
-				days64, _, err := argInt(args, "days")
-				if err != nil {
-					return nil, err
-				}
-				days := int(days64)
-				if days <= 0 {
-					days = 30
-				}
-				if days > 3650 {
-					days = 3650
-				}
-				return a.usageSummary(days)
 			},
 		},
 	}

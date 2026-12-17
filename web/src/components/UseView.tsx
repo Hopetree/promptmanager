@@ -392,7 +392,6 @@ export default function UseView({
     },
     { title: '版本', key: 'version', width: 58, render: (_v, prompt) => <span className="pm-mono">v{prompt.version_no}</span> },
     { title: '变量数', key: 'vars', width: 66, render: (_v, prompt) => <span className="pm-mono">{varCount(prompt)}</span> },
-    { title: '取用次数', key: 'use', width: 74, render: (_v, prompt) => <span className="pm-mono">{prompt.use_count}</span> },
     {
       title: '更新于',
       key: 'updated',
@@ -684,7 +683,6 @@ export default function UseView({
             onChange={(value) => onSortChange(value as UseSort)}
             options={[
               { value: 'updated', label: '最近更新' },
-              { value: 'recent_used', label: '最近使用' },
               { value: 'title', label: '标题' },
               { value: 'custom', label: '自定义' },
             ]}

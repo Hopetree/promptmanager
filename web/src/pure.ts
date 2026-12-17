@@ -24,7 +24,7 @@ export interface PromptListQueryParams {
   folderId?: number | null;
   tag?: string;
   favorite?: boolean;
-  sort?: 'updated' | 'recent_used' | 'custom';
+  sort?: 'updated' | 'custom';
   limit?: number;
   offset?: number;
 }
@@ -43,7 +43,7 @@ export function buildPromptListQuery(params: PromptListQueryParams): string {
   const tag = params.tag?.trim();
   if (tag !== undefined && tag !== '') search.set('tag', tag);
   if (params.favorite !== undefined) search.set('favorite', String(params.favorite));
-  if (params.sort === 'recent_used' || params.sort === 'custom') search.set('sort', params.sort);
+  if (params.sort === 'custom') search.set('sort', params.sort);
   if (params.limit !== undefined) search.set('limit', String(params.limit));
   if (params.offset !== undefined) search.set('offset', String(params.offset));
   const query = search.toString();
@@ -301,13 +301,13 @@ export function filledValues(variables: string[], raw: Record<string, unknown>):
 
 /**
  * 列表展示顺序（FR-41b / FR-46）：可选「收藏置顶」（客户端，当前页内）+ 「标题」排序
- * （当前页内；接口支持 updated / recent_used / custom）。`custom`（FR-70）**保持服务端顺序**
+ * （当前页内；接口支持 updated / custom）。`custom`（FR-70）**保持服务端顺序**
  * （服务端已按 `sort_order, id` 升序返回），客户端不再重排。分栏中栏、表格、卡片共用这一个纯函数，
  * 保证"中栏第一条"与"自动选中的右栏条目"一致。
  */
 export function orderPrompts<T extends { title: string; favorite: boolean }>(
   items: T[],
-  sort: 'updated' | 'recent_used' | 'custom' | 'title',
+  sort: 'updated' | 'custom' | 'title',
   pinFavorites: boolean,
 ): T[] {
   const list = [...items];

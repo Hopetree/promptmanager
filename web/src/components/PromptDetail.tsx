@@ -105,7 +105,7 @@ export function PromptDetailPanel({
           {prompt.title === '' ? '(无标题)' : prompt.title}
         </Typography.Title>
         <Typography.Text style={{ fontSize: 12, color: token.colorTextTertiary }}>
-          v{prompt.version_no} · 更新于 {formatDateTime(prompt.updated_at)} · 取用 {prompt.use_count} 次
+          v{prompt.version_no} · 更新于 {formatDateTime(prompt.updated_at)}
         </Typography.Text>
         <Space size={8} style={{ marginLeft: 'auto' }}>
           <Button

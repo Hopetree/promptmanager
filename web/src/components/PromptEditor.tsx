@@ -214,7 +214,7 @@ export default function PromptEditor({
               #{String(prompt.id).padStart(3, '0')}
             </Typography.Text>
             <Typography.Text style={{ fontSize: 11, color: token.colorTextQuaternary }}>
-              v{prompt.version_no} · 更新于 {formatDateTime(prompt.updated_at)} · 取用 {prompt.use_count}
+              v{prompt.version_no} · 更新于 {formatDateTime(prompt.updated_at)}
             </Typography.Text>
           </>
         )}

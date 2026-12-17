@@ -2,7 +2,6 @@ import {
   ApiOutlined,
   AppstoreOutlined,
   ArrowLeftOutlined,
-  BarChartOutlined,
   DatabaseOutlined,
   DesktopOutlined,
   KeyOutlined,
@@ -27,7 +26,6 @@ import {
   OverviewPanel,
   SystemPanel,
   TokensPanel,
-  UsagePanel,
 } from './AdminPanels';
 import ConversationManagementPanel from './AdminConversations';
 import ChatPanel from './ChatPanel';
@@ -39,7 +37,7 @@ interface AdminViewProps {
   onBack: () => void;
 }
 
-type SectionKey = 'overview' | 'ai' | 'conversations' | 'model' | 'mcp' | 'tokens' | 'usage' | 'data' | 'system';
+type SectionKey = 'overview' | 'ai' | 'conversations' | 'model' | 'mcp' | 'tokens' | 'data' | 'system';
 
 const SECTION_META: Record<SectionKey, { title: string; subtitle: string }> = {
   overview: { title: '管理概览', subtitle: '平台资源、MCP 与大模型能力一览' },
@@ -48,7 +46,6 @@ const SECTION_META: Record<SectionKey, { title: string; subtitle: string }> = {
   model: { title: '模型配置', subtitle: '配置 OpenAI 兼容的大模型接口，供 AI 助手调用' },
   mcp: { title: 'MCP 接入', subtitle: '查看完整 MCP 功能清单、权限要求与客户端接入配置' },
   tokens: { title: 'API 令牌', subtitle: '为脚本、CLI 与 MCP 客户端创建只读或读写令牌' },
-  usage: { title: '使用统计', subtitle: '查看取用次数、通道分布与最常使用的提示词' },
   data: { title: '数据与同步', subtitle: '导入导出全量备份，或手动同步到 GitHub 私有仓库' },
   system: { title: '系统信息', subtitle: '运行状态、账号安全与命令行维护' },
 };
@@ -60,7 +57,7 @@ export default function AdminView({ themeMode, onCycleTheme, onSignedOut, onBack
   const isMobile = screens.md === undefined ? window.innerWidth < 768 : !screens.md;
   const [section, setSection] = useState<SectionKey>(() => {
     const hash = window.location.hash.replace(/^#/, '');
-    const allowed: SectionKey[] = ['overview', 'ai', 'conversations', 'model', 'mcp', 'tokens', 'usage', 'data', 'system'];
+    const allowed: SectionKey[] = ['overview', 'ai', 'conversations', 'model', 'mcp', 'tokens', 'data', 'system'];
     return (allowed as string[]).includes(hash) ? (hash as SectionKey) : 'overview';
   });
   const [menuOpen, setMenuOpen] = useState(false);
@@ -68,7 +65,7 @@ export default function AdminView({ themeMode, onCycleTheme, onSignedOut, onBack
   useEffect(() => {
     const onHash = (): void => {
       const hash = window.location.hash.replace(/^#/, '');
-      const allowed: SectionKey[] = ['overview', 'ai', 'conversations', 'model', 'mcp', 'tokens', 'usage', 'data', 'system'];
+      const allowed: SectionKey[] = ['overview', 'ai', 'conversations', 'model', 'mcp', 'tokens', 'data', 'system'];
       if ((allowed as string[]).includes(hash)) setSection(hash as SectionKey);
     };
     window.addEventListener('hashchange', onHash);
@@ -105,7 +102,6 @@ export default function AdminView({ themeMode, onCycleTheme, onSignedOut, onBack
       { key: 'model', icon: <SettingOutlined />, label: '模型配置' },
       { key: 'mcp', icon: <ApiOutlined />, label: 'MCP 接入' },
       { key: 'tokens', icon: <KeyOutlined />, label: 'API 令牌' },
-      { key: 'usage', icon: <BarChartOutlined />, label: '使用统计' },
       { key: 'data', icon: <DatabaseOutlined />, label: '数据与同步' },
       { type: 'divider' },
       { key: 'system', icon: <ToolOutlined />, label: '系统信息' },
@@ -210,7 +206,6 @@ export default function AdminView({ themeMode, onCycleTheme, onSignedOut, onBack
             {section === 'model' && <ModelPanel onUnauthorized={handleUnauthorized} onOpenAI={() => navigate('ai')} />}
             {section === 'mcp' && <MCPPanel onUnauthorized={handleUnauthorized} />}
             {section === 'tokens' && <TokensPanel onUnauthorized={handleUnauthorized} />}
-            {section === 'usage' && <UsagePanel onUnauthorized={handleUnauthorized} />}
             {section === 'data' && <DataPanel />}
             {section === 'system' && <SystemPanel onSignedOut={onSignedOut} />}
           </Flex>

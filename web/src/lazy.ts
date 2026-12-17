@@ -2,7 +2,7 @@
  * 懒加载边界（FR-61 / AC-61）：**只在真正要用时才加载**的重组件。
  *
  * 背景：阶段 18 开工前 `dist/web/assets/index-*.js` = 1,265 KB（gzip 400 KB），每次构建都触发 Vite 的
- * 500 KB 体积告警。这里把「编辑 / 预览 / 版本 diff / 导入导出 / 使用统计 / 令牌」等**非首屏必需**的
+ * 500 KB 体积告警。这里把「编辑 / 预览 / 版本 diff / 导入导出 / 令牌」等**非首屏必需**的
  * 重组件改成 `React.lazy` + 动态 `import()`：它们连同其 antd 依赖一起被移出首屏图，用到才取。
  *
  * 约定：
@@ -22,10 +22,6 @@ export const LazyVersionPanel = lazy(() => import('./components/VersionPanel'));
 export const LazyVariablePanel = lazy(() => import('./components/VariablePanel'));
 /** 导入 / 导出（含 replace 二次确认） */
 export const LazyImportExportModal = lazy(() => import('./components/ImportExportModal'));
-/** 使用统计抽屉 */
-export const LazyUsageDrawer = lazy(() => import('./components/UsageDrawer'));
-/** API 令牌抽屉 */
-export const LazyTokenDrawer = lazy(() => import('./components/TokenDrawer'));
 /** FR-67：修改密码弹窗（只在点菜单时加载） */
 export const LazyPasswordModal = lazy(() => import('./components/PasswordModal'));
 /** 关于（服务自检 / 使用指引 / 维护命令） */

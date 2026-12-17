@@ -36,8 +36,6 @@ const EMPTY_DRAFT: Prompt = {
   created_at: '',
   updated_at: '',
   version_no: 0,
-  use_count: 0,
-  last_used_at: null,
 };
 
 /** 本地偏好（视图/排序/收藏置顶都记住；不新增接口）。v17（FR-43）起界面只有一套，没有模式开关。 */
@@ -68,7 +66,7 @@ function writePref(key: string, value: string): void {
 /**
  * 工作区（FR-43 / D-21 / FR-46 / FR-48）：**只有一个主界面**——使用优先的三档视图（分栏 / 表格 / 卡片）。
  * 管理动作（编辑 / 删除）落在表格行内与分栏右栏的详情面里（D-22），编辑页自身也有删除；
- * `⋯更多` 只放 使用统计 → API 令牌 → 导入 / 导出 → 关于（testid 仍是 `pm-settings`）→ 已登录信息 → 登出。
+ * 管理类内容在独立管理后台（`/admin`），主工作区只保留使用相关操作。
  * 编辑器为三栏常驻（左列表 / 中表单 / 右预览·变量·版本，FR-56 顺序）；全屏由 `editorFullscreen` 控制（FR-62）。
  */
 export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpenAdmin }: WorkspaceProps) {
@@ -82,7 +80,7 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
   const [view, setView] = useState<'list' | 'editor'>('list');
   const [useSort, setUseSort] = useState<UseSort>(() =>
     // FR-70：'custom'（自定义排序）也必须能被记住 —— 否则刷新后会回退成 updated、拖拽结果看起来丢失
-    readPref<UseSort>('pm-use-sort', 'updated', ['updated', 'recent_used', 'title', 'custom']),
+    readPref<UseSort>('pm-use-sort', 'updated', ['updated', 'title', 'custom']),
   );
   // v19（FR-46）：默认 = 分栏；档位 split/table/card（旧值 `list` 自然回退到 split）。
   // FR-92 ② / D-34 ②：**移动端首次进入默认卡片**（桌面仍分栏）；已有本地偏好一律不覆盖（readPref 先读存储）。
@@ -96,7 +94,7 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
     folderId: null,
     tag: null,
     favorite: false,
-    sort: readPref<PromptListFilters['sort']>('pm-use-sort', 'updated', ['updated', 'recent_used', 'custom']),
+    sort: readPref<PromptListFilters['sort']>('pm-use-sort', 'updated', ['updated', 'custom']),
     page: 1,
     pageSize: PAGE_SIZE,
   });
@@ -353,7 +351,7 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
   const openEditor = useCallback(
     async (id: number, origin: 'detail' | 'list' = 'list'): Promise<void> => {
       try {
-        // 走 GET /api/prompts/:id：按 FR-19 记一次 session 取用，并拿到最新 use_count
+        // 走 GET /api/prompts/:id：拿到最新内容
         const prompt = await api.getPrompt(id);
         setEditing(prompt);
         setIsNew(false);
@@ -381,7 +379,6 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
   const openDetail = useCallback(
     async (prompt: Prompt): Promise<void> => {
       try {
-        // 打开详情 = FR-19 的一次 session 取用
         const fresh = await api.getPrompt(prompt.id);
         if (!isMobile && viewMode === 'split') setSelected(fresh);
         else setDetail(fresh);

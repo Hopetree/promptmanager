@@ -63,7 +63,6 @@ func (a *App) setupHTTP() error {
 	mux.HandleFunc("GET /api/prompts/{id}/diff", a.wrap(a.handleDiffVersions))
 	mux.HandleFunc("GET /api/prompts/{id}/variables", a.wrap(a.handleVariables))
 	mux.HandleFunc("POST /api/prompts/{id}/render", a.wrap(a.handleRenderPrompt))
-	mux.HandleFunc("POST /api/prompts/{id}/copy", a.wrap(a.handleCopyPrompt))
 	mux.HandleFunc("POST /api/prompts/{id}/versions/{n}/rollback", a.wrap(a.handleRollback))
 
 	mux.HandleFunc("GET /api/folders", a.wrap(a.handleListFolders))
@@ -80,7 +79,6 @@ func (a *App) setupHTTP() error {
 	mux.HandleFunc("GET /api/export", a.wrap(a.handleExport))
 	mux.HandleFunc("POST /api/import", a.wrap(a.handleImport))
 	mux.HandleFunc("POST /api/render/markdown", a.wrap(a.handleRenderMarkdown))
-	mux.HandleFunc("GET /api/usage/summary", a.wrap(a.handleUsageSummary))
 
 	mux.HandleFunc("GET /api/tokens", a.wrap(a.handleListTokens))
 	mux.HandleFunc("POST /api/tokens", a.wrap(a.handleCreateToken))
@@ -308,7 +306,6 @@ func isSessionOnly(path string) bool {
 var readPostPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`^/api/prompts/\d+/render$`),
 	regexp.MustCompile(`^/api/render/markdown$`),
-	regexp.MustCompile(`^/api/prompts/\d+/copy$`),
 }
 
 func isResourceRead(method, path string) bool {
@@ -326,7 +323,7 @@ func isResourceRead(method, path string) bool {
 	if path == "/api/me" {
 		return true
 	}
-	for _, prefix := range []string{"/api/prompts", "/api/folders", "/api/tags", "/api/export", "/api/usage"} {
+	for _, prefix := range []string{"/api/prompts", "/api/folders", "/api/tags", "/api/export"} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
 			return true
 		}
@@ -552,8 +549,6 @@ func (a *App) handleGetPrompt(w http.ResponseWriter, r *http.Request) error {
 	if p == nil {
 		return notFound()
 	}
-	principal := PrincipalFromContext(r)
-	_ = a.recordUsageKind(id, *principal, "view")
 	writeJSON(w, p)
 	return nil
 }
@@ -686,25 +681,7 @@ func (a *App) handleRenderPrompt(w http.ResponseWriter, r *http.Request) error {
 	}
 	// 只渲染 user_prompt（唯一被复制给 agent 执行的内容）。
 	user, missing := renderVariables(p.UserPrompt, values)
-	_ = a.recordUsage(id, *PrincipalFromContext(r))
 	writeJSON(w, map[string]any{"user_prompt": user, "missing": missing})
-	return nil
-}
-
-func (a *App) handleCopyPrompt(w http.ResponseWriter, r *http.Request) error {
-	id, err := parsePositiveID(r.PathValue("id"))
-	if err != nil {
-		return err
-	}
-	p, err := a.getPrompt(id)
-	if err != nil {
-		return err
-	}
-	if p == nil {
-		return notFound()
-	}
-	_ = a.recordUsage(id, *PrincipalFromContext(r))
-	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 
@@ -907,7 +884,7 @@ func (a *App) handleDeleteTag(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// ---- export/import/render/usage ----
+// ---- export/import/render ----
 
 func (a *App) handleExport(w http.ResponseWriter, r *http.Request) error {
 	file, err := a.buildExport()
@@ -958,19 +935,6 @@ func (a *App) handleRenderMarkdown(w http.ResponseWriter, r *http.Request) error
 		return invalidBody(map[string]any{"path": "markdown", "message": "markdown 不能超过 200000 字符"})
 	}
 	writeJSON(w, map[string]any{"html": renderMarkdown(md)})
-	return nil
-}
-
-func (a *App) handleUsageSummary(w http.ResponseWriter, r *http.Request) error {
-	days, err := parseBoundedInt(r.URL.Query().Get("days"), 30, 1, 3650, "days")
-	if err != nil {
-		return err
-	}
-	summary, err := a.usageSummary(days)
-	if err != nil {
-		return err
-	}
-	writeJSON(w, summary)
 	return nil
 }
 

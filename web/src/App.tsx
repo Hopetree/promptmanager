@@ -29,7 +29,7 @@ function routeFromLocation(): AppRoute {
 /**
  * 应用外壳：登录态 + 主题（亮 / 暗 / 跟随系统）+ 两级页面：
  * - `/` 主工作区（分栏 / 表格 / 卡片、编辑器、详情）；
- * - `/admin` 独立管理后台（左侧菜单：概览 / AI 助手 / 模型配置 / MCP 接入 / API 令牌 / 使用统计 / 数据与同步 / 系统信息）。
+ * - `/admin` 独立管理后台（左侧菜单：概览 / AI 助手 / AI 会话管理 / 模型配置 / MCP 接入 / API 令牌 / 数据与同步 / 系统信息）。
  */
 export default function App() {
   const prefersDark = usePrefersDark();

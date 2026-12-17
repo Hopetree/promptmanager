@@ -1,6 +1,5 @@
 import {
   ApiOutlined,
-  BarChartOutlined,
   DatabaseOutlined,
   KeyOutlined,
   ReloadOutlined,
@@ -41,7 +40,6 @@ import type {
   Prompt,
   Tag as TagType,
   TokenSummary,
-  UsageSummary,
 } from '../types';
 import { LazyImportExportModal, LazyPasswordModal, LazySyncModal } from '../lazy';
 import { EmptyState, ErrorState, LoadingState } from './States';
@@ -146,9 +144,6 @@ export function OverviewPanel({ onNavigate, onUnauthorized }: OverviewProps) {
           </Button>
           <Button icon={<KeyOutlined />} onClick={() => onNavigate('tokens')}>
             API 令牌
-          </Button>
-          <Button icon={<BarChartOutlined />} onClick={() => onNavigate('usage')}>
-            使用统计
           </Button>
           <Button icon={<DatabaseOutlined />} onClick={() => onNavigate('data')}>
             数据与同步
@@ -875,17 +870,6 @@ export function TokensPanel({ onUnauthorized }: { onUnauthorized: () => void }) 
       ),
     },
     {
-      title: '最近使用',
-      dataIndex: 'last_used_at',
-      key: 'last_used_at',
-      width: 130,
-      render: (value: string | null) => (
-        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          {formatDateTime(value)}
-        </Typography.Text>
-      ),
-    },
-    {
       title: '操作',
       key: 'action',
       width: 90,
@@ -965,109 +949,6 @@ export function TokensPanel({ onUnauthorized }: { onUnauthorized: () => void }) 
             scroll={{ x: 820 }}
             locale={{ emptyText: <EmptyState title="还没有令牌" hint="创建一个给 CLI、MCP 或脚本使用" /> }}
           />
-        </Spin>
-      </Card>
-    </Flex>
-  );
-}
-
-// ───────────────────────── 使用统计 ─────────────────────────
-
-export function UsagePanel({ onUnauthorized }: { onUnauthorized: () => void }) {
-  const { message } = AntdApp.useApp();
-  const [days, setDays] = useState(30);
-  const [summary, setSummary] = useState<UsageSummary | null>(null);
-  const [loading, setLoading] = useState(false);
-
-  const load = useCallback(async (): Promise<void> => {
-    setLoading(true);
-    try {
-      setSummary(await api.usageSummary(days));
-    } catch (caught) {
-      handleAuth(caught, onUnauthorized, (text) => void message.error(text));
-    } finally {
-      setLoading(false);
-    }
-  }, [days, message, onUnauthorized]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const columns: TableProps<UsageSummary['top'][number]>['columns'] = [
-    { title: '提示词', dataIndex: 'title', key: 'title', ellipsis: true },
-    {
-      title: '取用次数',
-      dataIndex: 'count',
-      key: 'count',
-      width: 110,
-      render: (value: number) => <Tag color="blue">{value}</Tag>,
-    },
-    {
-      title: '最近取用',
-      dataIndex: 'last_used_at',
-      key: 'last_used_at',
-      width: 170,
-      render: (value: string | null) => (
-        <Typography.Text type="secondary">{formatDateTime(value)}</Typography.Text>
-      ),
-    },
-  ];
-
-  return (
-    <Flex vertical gap={16}>
-      <Alert
-        type="info"
-        showIcon
-        message="统计口径"
-        description='只记「取用」（复制 / 渲染 / MCP 取用）；打开详情、列表与搜索都不计入。写使用记录不产生版本、不改更新时间。'
-      />
-      <Card
-        size="small"
-        extra={
-          <Space>
-            <Select
-              value={days}
-              style={{ width: 110 }}
-              options={[
-                { value: 7, label: '近 7 天' },
-                { value: 30, label: '近 30 天' },
-                { value: 90, label: '近 90 天' },
-              ]}
-              onChange={(value: number) => setDays(value)}
-            />
-            <Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void load()} />
-          </Space>
-        }
-      >
-        <Spin spinning={loading}>
-          {summary === null ? (
-            <LoadingState rows={3} label="正在汇总取用记录…" />
-          ) : (
-            <Space direction="vertical" size={16} style={{ width: '100%' }}>
-              <Flex gap={24} wrap>
-                <Statistic title={`近 ${String(summary.days)} 天取用总次数`} value={summary.total} />
-                <Statistic title="浏览器会话" value={summary.by_channel.session} />
-                <Statistic title="API Token" value={summary.by_channel.token} />
-                <Statistic title="MCP" value={summary.by_channel.mcp} />
-              </Flex>
-              <Table
-                rowKey="prompt_id"
-                size="small"
-                columns={columns}
-                dataSource={summary.top}
-                pagination={false}
-                locale={{
-                  emptyText: (
-                    <EmptyState
-                      title="窗口内没有取用记录"
-                      hint="复制提示词 / 渲染 / MCP 取用都会计入；打开详情只留痕、不计入"
-                    />
-                  ),
-                }}
-              />
-            </Space>
-          )}
         </Spin>
       </Card>
     </Flex>

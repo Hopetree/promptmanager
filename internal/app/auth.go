@@ -234,7 +234,6 @@ type TokenSummary struct {
 	ID         int64   `json:"id"`
 	Name       string  `json:"name"`
 	CreatedAt  string  `json:"created_at"`
-	LastUsedAt *string `json:"last_used_at"`
 	RevokedAt  *string `json:"revoked_at"`
 	Revealable bool    `json:"revealable"`
 	Scope      string  `json:"scope"`
@@ -253,7 +252,7 @@ func normalizeScope(raw sql.NullString) string {
 }
 
 func (a *App) listTokens() ([]TokenSummary, error) {
-	rows, err := a.db.Query(`SELECT id, name, created_at, last_used_at, revoked_at, token_enc, scope FROM api_tokens ORDER BY id ASC`)
+	rows, err := a.db.Query(`SELECT id, name, created_at, revoked_at, token_enc, scope FROM api_tokens ORDER BY id ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -261,12 +260,11 @@ func (a *App) listTokens() ([]TokenSummary, error) {
 	items := []TokenSummary{}
 	for rows.Next() {
 		var t TokenSummary
-		var last, revoked, enc sql.NullString
+		var revoked, enc sql.NullString
 		var scope sql.NullString
-		if err := rows.Scan(&t.ID, &t.Name, &t.CreatedAt, &last, &revoked, &enc, &scope); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.CreatedAt, &revoked, &enc, &scope); err != nil {
 			return nil, err
 		}
-		t.LastUsedAt = nullStr(last)
 		t.RevokedAt = nullStr(revoked)
 		t.Revealable = enc.Valid
 		t.Scope = normalizeScope(scope)
@@ -277,13 +275,12 @@ func (a *App) listTokens() ([]TokenSummary, error) {
 
 func (a *App) tokenSummaryByID(id int64) (TokenSummary, error) {
 	var t TokenSummary
-	var last, revoked, enc, scope sql.NullString
-	err := a.db.QueryRow(`SELECT id, name, created_at, last_used_at, revoked_at, token_enc, scope FROM api_tokens WHERE id = ?`, id).
-		Scan(&t.ID, &t.Name, &t.CreatedAt, &last, &revoked, &enc, &scope)
+	var revoked, enc, scope sql.NullString
+	err := a.db.QueryRow(`SELECT id, name, created_at, revoked_at, token_enc, scope FROM api_tokens WHERE id = ?`, id).
+		Scan(&t.ID, &t.Name, &t.CreatedAt, &revoked, &enc, &scope)
 	if err != nil {
 		return t, err
 	}
-	t.LastUsedAt = nullStr(last)
 	t.RevokedAt = nullStr(revoked)
 	t.Revealable = enc.Valid
 	t.Scope = normalizeScope(scope)
@@ -406,6 +403,5 @@ func (a *App) resolveAPIToken(plaintext string) (int64, string, string, bool) {
 	if scope != "read" && scope != "write" {
 		scope = "write"
 	}
-	_, _ = a.db.Exec(`UPDATE api_tokens SET last_used_at = ? WHERE id = ?`, nowIso(), id)
 	return id, name, scope, true
 }

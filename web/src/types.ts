@@ -11,8 +11,6 @@ export interface Prompt {
   created_at: string;
   updated_at: string;
   version_no: number;
-  use_count: number;
-  last_used_at: string | null;
 }
 
 export interface PromptListResponse {
@@ -68,24 +66,17 @@ export interface PromptListFilters {
   folderId: number | null;
   tag: string | null;
   favorite: boolean;
-  /** FR-70 / D-28：updated（最近更新）/ recent_used（最近使用）/ custom（自定义顺序） */
-  sort: 'updated' | 'recent_used' | 'custom';
+  /** FR-70 / D-28：updated（最近更新）/ custom（自定义顺序） */
+  sort: 'updated' | 'custom';
   page: number;
   pageSize: number;
 }
 
-export interface UsageSummary {
-  days: number;
-  total: number;
-  by_channel: { session: number; token: number; mcp: number };
-  top: Array<{ prompt_id: number; title: string; count: number; last_used_at: string | null }>;
-}
 
 export interface TokenSummary {
   id: number;
   name: string;
   created_at: string;
-  last_used_at: string | null;
   revoked_at: string | null;
   /** FR-94：明文是否还能再查看（= 库里存了密文）。存量 token 为 false（不可恢复，建议撤销后重建）。 */
   revealable: boolean;

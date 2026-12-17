@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/pmezard/go-difflib/difflib"
@@ -39,8 +38,6 @@ type Prompt struct {
 	CreatedAt    string   `json:"created_at"`
 	UpdatedAt    string   `json:"updated_at"`
 	VersionNo    int      `json:"version_no"`
-	UseCount     int      `json:"use_count"`
-	LastUsedAt   *string  `json:"last_used_at"`
 }
 
 type PromptListResult struct {
@@ -202,32 +199,20 @@ func (a *App) tagsByPrompt(ids []int64) map[int64][]string {
 	return out
 }
 
-func (a *App) usageStatsOf(promptID int64) (int, *string) {
-	var count int
-	var last sql.NullString
-	_ = a.db.QueryRow(`SELECT COUNT(*), MAX(used_at) FROM usage_events
-		WHERE prompt_id = ? AND COALESCE(kind,'copy') IN ('copy','mcp')`, promptID).Scan(&count, &last)
-	return count, nullStr(last)
-}
-
-const promptColumns = `p.id, p.title, p.user_prompt, p.system_prompt, p.notes, p.folder_id, p.favorite,
-	p.created_at, p.updated_at, p.version_no,
-	(SELECT COUNT(*) FROM usage_events e WHERE e.prompt_id = p.id AND COALESCE(e.kind,'copy') IN ('copy','mcp')) AS use_count,
-	(SELECT MAX(e.used_at) FROM usage_events e WHERE e.prompt_id = p.id AND COALESCE(e.kind,'copy') IN ('copy','mcp')) AS last_used_at`
+const promptColumns = `p.id, p.title, p.user_prompt, p.notes, p.folder_id, p.favorite,
+	p.created_at, p.updated_at, p.version_no`
 
 func scanPrompt(s scanner) (Prompt, error) {
 	var p Prompt
 	var folderID sql.NullInt64
 	var favorite int
-	var last sql.NullString
-	err := s.Scan(&p.ID, &p.Title, &p.UserPrompt, &p.SystemPrompt, &p.Notes, &folderID, &favorite,
-		&p.CreatedAt, &p.UpdatedAt, &p.VersionNo, &p.UseCount, &last)
+	err := s.Scan(&p.ID, &p.Title, &p.UserPrompt, &p.Notes, &folderID, &favorite,
+		&p.CreatedAt, &p.UpdatedAt, &p.VersionNo)
 	if err != nil {
 		return p, err
 	}
 	p.FolderID = nullInt(folderID)
 	p.Favorite = favorite != 0
-	p.LastUsedAt = nullStr(last)
 	p.Tags = []string{}
 	return p, nil
 }
@@ -315,8 +300,6 @@ func (a *App) listPrompts(params ListParams) (PromptListResult, error) {
 	}
 	orderBy := "p.updated_at DESC, p.id DESC"
 	switch params.Sort {
-	case "recent_used":
-		orderBy = "last_used_at IS NULL ASC, last_used_at DESC, p.id DESC"
 	case "custom":
 		orderBy = "p.sort_order ASC, p.id ASC"
 	}
@@ -882,89 +865,6 @@ func renderVariables(text string, values map[string]any) (string, []string) {
 	}
 	b.WriteString(text[last:])
 	return b.String(), missing
-}
-
-func (a *App) recordUsage(promptID int64, principal Principal) error {
-	kind := "copy"
-	if principal.Channel == "mcp" {
-		kind = "mcp"
-	}
-	_, err := a.db.Exec(`INSERT INTO usage_events (prompt_id, channel, used_at, token_id, kind) VALUES (?, ?, ?, ?, ?)`,
-		promptID, principal.Channel, nowIso(), principal.TokenID, kind)
-	return err
-}
-
-func (a *App) recordUsageKind(promptID int64, principal Principal, kind string) error {
-	_, err := a.db.Exec(`INSERT INTO usage_events (prompt_id, channel, used_at, token_id, kind) VALUES (?, ?, ?, ?, ?)`,
-		promptID, principal.Channel, nowIso(), principal.TokenID, kind)
-	return err
-}
-
-type UsageTop struct {
-	PromptID   int64   `json:"prompt_id"`
-	Title      string  `json:"title"`
-	Count      int     `json:"count"`
-	LastUsedAt *string `json:"last_used_at"`
-}
-
-type UsageToken struct {
-	TokenID *int64 `json:"token_id"`
-	Count   int    `json:"count"`
-}
-
-type UsageSummary struct {
-	Days      int            `json:"days"`
-	Total     int            `json:"total"`
-	ByChannel map[string]int `json:"by_channel"`
-	ByToken   []UsageToken   `json:"by_token"`
-	Top       []UsageTop     `json:"top"`
-}
-
-func (a *App) usageSummary(days int) (UsageSummary, error) {
-	since := time.Now().UTC().Add(-time.Duration(days) * 24 * time.Hour).Format("2006-01-02T15:04:05.000Z")
-	out := UsageSummary{Days: days, ByChannel: map[string]int{"session": 0, "token": 0, "mcp": 0}, ByToken: []UsageToken{}, Top: []UsageTop{}}
-	_ = a.db.QueryRow(`SELECT COUNT(*) FROM usage_events WHERE used_at >= ? AND COALESCE(kind,'copy') IN ('copy','mcp')`, since).Scan(&out.Total)
-	rows, err := a.db.Query(`SELECT channel, COUNT(*) FROM usage_events WHERE used_at >= ? AND COALESCE(kind,'copy') IN ('copy','mcp') GROUP BY channel`, since)
-	if err != nil {
-		return out, err
-	}
-	for rows.Next() {
-		var ch string
-		var n int
-		if rows.Scan(&ch, &n) == nil {
-			out.ByChannel[ch] = n
-		}
-	}
-	_ = rows.Close()
-	trows, err := a.db.Query(`SELECT token_id, COUNT(*) AS c FROM usage_events WHERE used_at >= ? AND COALESCE(kind,'copy') IN ('copy','mcp') GROUP BY token_id ORDER BY c DESC`, since)
-	if err != nil {
-		return out, err
-	}
-	for trows.Next() {
-		var tid sql.NullInt64
-		var n int
-		if trows.Scan(&tid, &n) == nil {
-			out.ByToken = append(out.ByToken, UsageToken{TokenID: nullInt(tid), Count: n})
-		}
-	}
-	_ = trows.Close()
-	topRows, err := a.db.Query(`SELECT e.prompt_id, p.title, COUNT(*) AS c, MAX(e.used_at)
-		FROM usage_events e JOIN prompts p ON p.id = e.prompt_id
-		WHERE e.used_at >= ? AND COALESCE(e.kind,'copy') IN ('copy','mcp')
-		GROUP BY e.prompt_id, p.title ORDER BY c DESC, MAX(e.used_at) DESC LIMIT 20`, since)
-	if err != nil {
-		return out, err
-	}
-	for topRows.Next() {
-		var t UsageTop
-		var last sql.NullString
-		if topRows.Scan(&t.PromptID, &t.Title, &t.Count, &last) == nil {
-			t.LastUsedAt = nullStr(last)
-			out.Top = append(out.Top, t)
-		}
-	}
-	_ = topRows.Close()
-	return out, nil
 }
 
 func sortStrings(s []string) []string {
