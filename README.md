@@ -90,7 +90,7 @@ DATA_DIR=./data PORT=8767 ./dist/promptmanager serve
 | --- | --- | --- |
 | `HOST` | `0.0.0.0` | 监听地址 |
 | `PORT` | `8767` | 监听端口 |
-| `DATA_DIR` | `./data`（容器 `/data`） | SQLite `pm.db`、`media/`、密钥文件与恢复快照目录 |
+| `DATA_DIR` | `./data`（容器 `/data`） | SQLite `pm.db`、`token-enc.key` 与恢复快照目录 |
 | `SESSION_TTL_HOURS` | `720` | 登录会话有效期 |
 | `LOGIN_MAX_FAILURES` | `5` | 登录失败阈值 |
 | `LOGIN_WINDOW_SECONDS` | `60` | 登录失败统计窗口 |

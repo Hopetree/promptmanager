@@ -1031,7 +1031,7 @@ export function SystemPanel({ onSignedOut }: SystemPanelProps) {
             { key: 'version', label: '版本', children: health?.version ?? '…' },
             { key: 'status', label: '服务状态', children: health?.status === 'ok' ? <Tag color="green">运行中</Tag> : '…' },
             { key: 'arch', label: '运行形态', children: 'Go 单二进制 + 内嵌前端静态资源（容器内仅一个 Go 进程）' },
-            { key: 'db', label: '数据存储', children: 'SQLite（WAL 模式，DATA_DIR/pm.db）+ media/' },
+            { key: 'db', label: '数据存储', children: 'SQLite（WAL 模式，DATA_DIR/pm.db）' },
             { key: 'mcp', label: 'MCP', children: 'Streamable HTTP POST /mcp + stdio（promptmanager mcp）' },
           ]}
         />

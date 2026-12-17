@@ -20,6 +20,7 @@
 - **AI 会话管理**：后台全局会话列表（标题 / 关联提示词 / 消息数 / 时间），按最后更新时间的日期范围选择器筛选（内部带今天 / 近 7 天 / 近 30 天 / 近 90 天快捷预设）；单个/批量删除、清理空会话/过期会话；可配置会话保留天数（默认 90）与单会话最大消息数（默认 200）。
 - **会话自动清理**：服务启动及每小时清理过期登录会话、旧登录尝试记录、过期 AI 会话，并按用户轮次边界裁剪超长会话消息（存在待确认动作时跳过裁剪）。
 - **移除使用统计**：删除统计页面/菜单、`GET /api/usage/summary`、MCP `usage_summary` 工具、提示词取用次数/最近使用字段、令牌最近使用字段与所有埋点；`015_remove_usage_stats.sql` 删除 `usage_events` 表与 `api_tokens.last_used_at` 列。
+- **移除未使用的 `media/` 目录**：目前没有附件/媒体上传功能，数据目录只保留 `pm.db*`、`token-enc.key` 与恢复快照；新实例不再创建空 `media/` 目录，界面与部署文档同步移除提及。
 - **Markdown 渲染轻量化验证**：保留 `goldmark + bluemonday` 纯 Go 管线（无 Node/jsdom），增加 200,000 字符上限与可复用缓冲池，补充安全与基准测试。
 - **CLI**：`promptmanager serve|migrate|healthcheck|user|token|export|get|render|mcp|version`。
 

@@ -34,7 +34,7 @@ type App struct {
 }
 
 func New(cfg Config) (*App, error) {
-	if err := os.MkdirAll(filepath.Join(cfg.DataDir, "media"), 0o755); err != nil {
+	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
 		return nil, err
 	}
 	dbPath := filepath.Join(cfg.DataDir, "pm.db")
