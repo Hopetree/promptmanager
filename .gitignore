@@ -1,35 +1,24 @@
-# 环境服务凭据：永不入库（host_manger 写）
+# 环境与凭据
 _env/
-
-# 本地环境文件 / 凭据（模板用 *.env.example，可入库）
 .env
 .env.local
 .env.*.local
 
-# 运行数据与临时产物
+# 运行数据与过程产物
 data/
 tmp/
-# dsh 开发环境的持久数据（2026-09-25 用户定：放项目下、不跨项目、不入 git）
-dev-data/
-# 重置脚本的备份落点（此前只是碰巧被 dev-data/ 规则蹭到；显式登记更稳）
-backups/
 var/
 out/
 *.log
 *.pid
-npm-debug.log*
 
-# 依赖与构建产物 / 缓存
+# 依赖与构建产物
 node_modules/
 dist/
 build/
 cache/
 .cache/
 coverage/
-__pycache__/
-*.pyc
-.venv/
-venv/
 
 # 编辑器 / 系统
 .DS_Store

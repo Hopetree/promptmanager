@@ -876,17 +876,6 @@ func (a *App) chatMessagesPayload(convID string) ([]map[string]any, error) {
 	return out, nil
 }
 
-func toolArgsFromString(raw string) map[string]any {
-	args := map[string]any{}
-	if strings.TrimSpace(raw) == "" {
-		return args
-	}
-	decoder := json.NewDecoder(strings.NewReader(raw))
-	decoder.UseNumber()
-	_ = decoder.Decode(&args)
-	return args
-}
-
 func parseArgs(raw string) map[string]any {
 	args := map[string]any{}
 	if strings.TrimSpace(raw) == "" {

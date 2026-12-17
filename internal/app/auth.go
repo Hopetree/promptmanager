@@ -119,16 +119,6 @@ func (a *App) loginFailures(username, remoteAddr string) (int, string, error) {
 	return count, oldest.String, nil
 }
 
-func retryAfterSeconds(oldest string) int {
-	t, err := time.Parse(time.RFC3339Nano, oldest)
-	if err != nil {
-		return 1
-	}
-	secs := int(t.Add(time.Duration(1) * time.Second).Sub(time.Now()).Seconds())
-	// caller overrides using window below
-	return secs
-}
-
 func (a *App) rateLimitRetry(oldest string) int {
 	// oldest is the earliest failure in the rolling window; wait until it leaves the window.
 	t, err := time.Parse(time.RFC3339Nano, oldest)

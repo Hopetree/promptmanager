@@ -1,31 +1,10 @@
 name: docker
 
-# 构建容器镜像并推送到 Docker Hub（BRIEF FR-89 / D-32；用户 2026-09-21 提出）。
-#
-# ⚠️ 本 workflow **只做「构建镜像 + 推送」**，不跑任何质量检查 —— 检查仍在 `ci.yml`
-#    （本地与 CI 同一套 `tools/ci-check.sh`），两个 workflow **互不影响**。
-# ⚠️ 凭据**只**来自 GitHub Secrets（`DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN`）：
-#    只有 `docker/login-action` 的 `with` 引用 token，**任何 step 都不回显 secret**
-#    （无回显、不打开 shell 的命令追踪、不把 token 写进日志/文件/镜像）。
-# ⚠️ 命名空间**不硬编码**：镜像名 = `${{ secrets.DOCKERHUB_USERNAME }}/promptmanager`。
-#
-# 触发与行为（**只有正式版才推镜像**，2026-09-26 用户定的规范）：
-#   · push tag `v*` **正式版**（如 `v1.0.1`，**无**预发布后缀）
-#                        → 构建并**推送**；镜像 tag 由 metadata-action 算：`1.0.1` + `1.0` + `latest`
-#   · push tag `v*` **预发布**（如 `v2.2.2-beta.1` / `-rc.1` / `-alpha.3`）
-#                        → 只**构建**、**不推送**（仍让 CI 验证 Dockerfile 没坏；Docker Hub 上
-#                          只有正式版本 ⇒ `latest` 与各 `X.Y.Z` **永远指向正式版**）
-#   · push branch `main` → **只构建、不推送**（尽早发现 Dockerfile 被改坏；不需要任何 secret 即可跑）
-#   · workflow_dispatch  → 手动补跑，按当前 ref 决定是否推送（正式版 tag 上 = 推送，其余 = 只构建）
-#
-# ⚠️ 判定写法：**GitHub Actions 的 `if` 不支持正则**，无法直接写「不含 `-`」。
-#    这里用**排除法** —— 预发布后缀命名有限，逐个排除。预发布**必须**用下列后缀之一
-#    （见 `docs/versioning.md` §3）；**新增后缀时此列表要同步加**。
-#    ⚠️ 同样的判定出现**三处**（登录 / latest 规则 / push），改一处必须三处同改。
-#
-# 平台：仅 **linux/amd64**（与生产 106 一致）。arm64 本期不做（要加 QEMU/多平台，代价翻倍）。
-# 构建上下文 = 仓库根、Dockerfile = 仓库根 `Dockerfile` —— 与 106 上现行命令
-# `docker build -t promptmanager:<ver> .` **等价**（见 deploy/container.md「镜像发布」节）。
+# 构建容器镜像并推送到 Docker Hub。
+# 触发与规则：
+#   · push tag v* 正式版（不含 -alpha/-beta/-rc/-pre/-dev/-nightly/-next/-canary）→ 构建并推送 1.2.3 / 1.2 / latest
+#   · 预发布 tag、分支 push、workflow_dispatch → 只构建不推送
+#   · 坐标系 linux/amd64；凭据只来自 GitHub Secrets：DOCKERHUB_USERNAME / DOCKERHUB_TOKEN
 
 on:
   push:

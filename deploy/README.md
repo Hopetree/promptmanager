@@ -13,9 +13,9 @@
 ## 安装
 
 ```bash
-# 1) 构建并放置 Go 二进制与前端内嵌产物（二进制已内嵌前端，无需 Node）
-go build -trimpath -ldflags="-s -w" -o promptmanager ./cmd/promptmanager
-install -D -m 755 promptmanager /opt/promptmanager/promptmanager
+# 1) 在构建机构建（需要 Node ≥20.19 与 Go ≥1.26）：前端产物会内嵌进二进制
+npm ci && npm run build
+install -D -m 755 dist/promptmanager /opt/promptmanager/promptmanager
 
 # 2) 环境变量与 systemd
 install -d -m 755 /etc/promptmanager

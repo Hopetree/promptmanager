@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -85,13 +84,6 @@ func changeNoteFromInput(in PromptInput, fallback string) string {
 		return fallback
 	}
 	return note
-}
-
-func trimPtr(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return strings.TrimSpace(*s)
 }
 
 func (a *App) folderExists(id int64) bool {
@@ -865,10 +857,4 @@ func renderVariables(text string, values map[string]any) (string, []string) {
 	}
 	b.WriteString(text[last:])
 	return b.String(), missing
-}
-
-func sortStrings(s []string) []string {
-	out := append([]string{}, s...)
-	sort.Strings(out)
-	return out
 }

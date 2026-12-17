@@ -12,12 +12,11 @@
     "build:web": "vite build && node scripts/sync-web.mjs",
     "build:server": "go build -o dist/promptmanager ./cmd/promptmanager",
     "typecheck:web": "tsc -p web/tsconfig.json",
-    "typecheck:go": "go vet ./...",
+    "test": "go test ./... && npm run typecheck:web",
+    "vet": "go vet ./...",
     "start": "./dist/promptmanager serve",
     "dev:web": "vite",
-    "migrate": "./dist/promptmanager migrate",
-    "test": "go test ./... && npm run typecheck:web",
-    "typecheck:tests": "go test ./..."
+    "migrate": "./dist/promptmanager migrate"
   },
   "dependencies": {
     "@ant-design/icons": "6.3.4",

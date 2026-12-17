@@ -1,20 +1,19 @@
 [Unit]
 Description=promptmanager — 轻量 Prompt 管理器（Go 单二进制 + SQLite，单进程单端口）
-Documentation=file:/opt/promptmanager/README.md
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
 
-# 非 root 服务账号（部署时由 host_manger 创建：useradd --system --home /opt/promptmanager promptmanager）
+# 非 root 服务账号（部署前创建：useradd --system --home /opt/promptmanager promptmanager）
 User=promptmanager
 Group=promptmanager
 
 WorkingDirectory=/opt/promptmanager
 EnvironmentFile=/etc/promptmanager/promptmanager.env
 
-# 只以 HTTP 提供前端与 API（FR-12：同一个进程、同一个端口）
+# 同一个进程、同一个端口同时提供前端静态资源与 API
 ExecStart=/opt/promptmanager/promptmanager serve
 Restart=always
 RestartSec=3
@@ -30,8 +29,7 @@ SyslogIdentifier=promptmanager
 StateDirectory=promptmanager
 
 # ---- 加固 ----
-# ⚠️ 刻意不启用"内存不可写可执行"型加固（Memory* 系列）：与 V8 的 JIT 冲突会让服务反复崩溃，
-#    见 STANDARDS §7.5 故障表（Node 服务禁用该条）。其余加固照常启用。
+# 常规加固：非 root、只读系统目录、私有 /tmp 与最小能力集。
 NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes
@@ -45,10 +43,7 @@ ProtectClock=yes
 ProtectHostname=yes
 ProtectProc=invisible
 ProcSubset=pid
-# ⚠️ AF_NETLINK 必须留在允许列表里：Linux 上 os.networkInterfaces()（Fastify 启动打印监听地址时会调用）
-#    经 libuv 的 uv_interface_addresses 需要 netlink socket；缺了它会**启动即崩**：
-#    SystemError: uv_interface_addresses returned Unknown system error 97 (EAFNOSUPPORT)
-#    实证见 VERIFY.md「部署记录」（首次真实部署实录）；`systemd-analyze verify` 只验语法，拦不住这条。
+# 保留 AF_NETLINK 供运行时查询网络接口信息。
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 RestrictNamespaces=yes
 RestrictRealtime=yes

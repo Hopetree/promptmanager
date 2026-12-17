@@ -171,14 +171,6 @@ func conflict(code, message string) *AppError {
 	return &AppError{Status: 409, Code: code, Message: message}
 }
 
-func errorsIs(err error, target *AppError) bool {
-	var appErr *AppError
-	if errors.As(err, &appErr) {
-		return appErr == target || appErr.Code == target.Code
-	}
-	return false
-}
-
 func asAppError(err error) *AppError {
 	var appErr *AppError
 	if errors.As(err, &appErr) {

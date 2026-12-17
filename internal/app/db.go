@@ -167,8 +167,6 @@ func nullStr(v sql.NullString) *string {
 	return &s
 }
 
-func (a *App) begin() (*sql.Tx, error) { return a.db.Begin() }
-
 func execAll(db execer, statements ...string) error {
 	for _, stmt := range statements {
 		if _, err := db.Exec(stmt); err != nil {

@@ -4,7 +4,7 @@
 
 - **后端**：Go 1.26 单二进制（`cmd/promptmanager` + `internal/app`），标准库 `net/http` 路由，SQLite 使用 `modernc.org/sqlite`（纯 Go，WAL + FTS5 trigram）。
 - **前端**：React 19 + antd 6 + Vite，源码 `web/`；构建产物 `dist/web` 通过 `scripts/sync-web.mjs` 复制到 `internal/webdist/files` 并用 `go:embed` 内嵌。
-- **数据库**：`migrations/*.sql` 内嵌（`go:embed`），`schema_migrations` 记录版本；当前 schema v15（008 AI 配置/对话/待确认动作，009 对话绑定 prompt_id，010 AI 助手系统提示词配置，011 版本修改备注 change_note，012 默认提示词补充 change_note 约定，013 备注 30 字上限，014 AI 会话保留策略，015 移除使用统计）。不要修改已发布的 001–007 迁移。
+- **数据库**：`migrations/*.sql` 内嵌（`go:embed`），`schema_migrations` 记录版本；当前 schema v15（008 AI 配置/对话/待确认动作，009 对话绑定 prompt_id，010 AI 助手系统提示词配置，011 版本修改备注 change_note，012 默认提示词补充 change_note 约定，013 备注 30 字上限，014 AI 会话保留策略，015 移除使用统计）。已应用的 001–015 迁移不要修改；新增迁移从 016_ 开始。
 - **单一能力层**：`internal/app/mcp.go` 的 `tools()` 注册表同时服务 MCP（HTTP + stdio）和 LLM 对话；新增能力只改注册表，MCP 清单页面会自动显示。
 - **管理后台**：`web/src/components/AdminView.tsx`（`/admin` 独立页面 + 左侧菜单），面板在 `AdminPanels.tsx` / `ChatPanel.tsx`。
 - **提示词定向对话**：`ChatPanel` 支持 `promptId/promptTitle`；`POST /api/llm/chat` 新会话可带 `prompt_id`，后端把提示词 id 注入 system prompt；`GET /api/llm/conversations?prompt_id=N` 按提示词筛选；`GET .../messages` 返回 `pending_actions` 以恢复待确认卡片。
@@ -20,9 +20,10 @@
 ```bash
 npm ci
 npm run build:web        # vite build + 同步到 internal/webdist/files
+npm run dev:web          # 本地前端开发（/api /mcp /healthz 代理到 127.0.0.1:8767）
 npm run typecheck:web
 go test ./...            # 单元 + 集成测试（不需要外网）
-go vet ./...
+npm run vet              # go vet ./...
 npm run build:server     # go build -o dist/promptmanager
 DATA_DIR=$(mktemp -d) PORT=8766 ./dist/promptmanager serve
 ```
