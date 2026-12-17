@@ -12,7 +12,7 @@
 - **AI 助手系统提示词**：全局系统提示词与提示词定向对话附加规则存放在 `ai_assistant_settings`（迁移 010），通过 `GET/PUT /api/llm/assistant-settings` 与管理后台「模型配置」管理；定向模板支持 `{{prompt_id}}` / `{{prompt_title}}` 占位符；不要再把运行时系统提示词写死在代码里（代码中的常量仅作缺省与恢复默认）。
 - **版本修改备注**：`prompt_versions.change_note`（迁移 011，最多 30 字，迁移 013 同步默认 AI 提示词约定）随版本持久化；创建/更新提示词的 `change_note` 字段写入新版本，回滚/批量操作自动生成简短备注；版本列表、diff 对比、详情均显示该备注；导出/导入随版本保留。
 - **已移除使用统计**：`usage_events` 表已删除，`api_tokens.last_used_at` 已删除；不再记录/返回提示词取用次数或最近使用时间，不提供使用统计菜单/接口/MCP 工具；复制、渲染、详情查看与 MCP 调用都不写统计副作用。
-- **会话管理**：管理后台「AI 会话管理」(`web/src/components/AdminConversations.tsx`) 全局列出 `llm_conversations`（含 message_count / 绑定提示词），支持单个/批量删除、清理空会话、按天清理；`ai_assistant_settings.conversation_retention_days`（默认 90，0=不限）与 `max_messages_per_conversation`（默认 200，0=不限）由 `GET/PUT /api/llm/assistant-settings` 管理；`cmd/promptmanager serve` 启动时及每小时执行 `App.Maintenance()`，清理过期登录会话、旧 `login_attempts`、过期 AI 会话并按用户轮次边界裁剪超长会话消息（存在待确认动作时跳过裁剪）。
+- **会话管理**：管理后台「AI 会话管理」(`web/src/components/AdminConversations.tsx`) 全局列出 `llm_conversations`（含 message_count / 绑定提示词），支持按最后更新时间筛选（快捷：今天/近7天/近30天/近90天/全部 + 自定义 RangePicker 预设），支持单个/批量删除、清理空会话、按天清理；`ai_assistant_settings.conversation_retention_days`（默认 90，0=不限）与 `max_messages_per_conversation`（默认 200，0=不限）由 `GET/PUT /api/llm/assistant-settings` 管理；`cmd/promptmanager serve` 启动时及每小时执行 `App.Maintenance()`，清理过期登录会话、旧 `login_attempts`、过期 AI 会话并按用户轮次边界裁剪超长会话消息（存在待确认动作时跳过裁剪）。
 - **认证与加密**：`pm_sid` 会话 cookie、Bearer API Token（read/write scope）、Argon2id、AES-256-GCM 均与旧 1.x 数据格式兼容。
 
 ## 常用命令

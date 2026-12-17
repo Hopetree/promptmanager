@@ -4,11 +4,13 @@ import {
   App as AntdApp,
   Button,
   Card,
+  DatePicker,
   Flex,
   Form,
   Input,
   InputNumber,
   Popconfirm,
+  Segmented,
   Space,
   Statistic,
   Table,
@@ -16,6 +18,7 @@ import {
   Typography,
 } from 'antd';
 import type { TableProps } from 'antd';
+import dayjs, { type Dayjs } from 'dayjs';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, ApiError, describeError } from '../api';
 import { formatDateTime } from '../pure';
@@ -31,6 +34,32 @@ interface PolicyForm {
   max_messages_per_conversation: number;
 }
 
+type TimePreset = 'all' | 'today' | '7d' | '30d' | '90d' | 'custom';
+
+const TIME_PRESET_OPTIONS: Array<{ label: string; value: TimePreset }> = [
+  { label: '全部', value: 'all' },
+  { label: '今天', value: 'today' },
+  { label: '近 7 天', value: '7d' },
+  { label: '近 30 天', value: '30d' },
+  { label: '近 90 天', value: '90d' },
+];
+
+function timeStartOfPreset(preset: TimePreset): Dayjs | null {
+  const today = dayjs().startOf('day');
+  switch (preset) {
+    case 'today':
+      return today;
+    case '7d':
+      return today.subtract(6, 'day');
+    case '30d':
+      return today.subtract(29, 'day');
+    case '90d':
+      return today.subtract(89, 'day');
+    default:
+      return null;
+  }
+}
+
 /**
  * AI 会话管理：全局查看/清理 llm_conversations，并配置自动保留策略。
  * 登录会话的过期清理由服务端 Maintenance 定时完成（启动时也会执行一次）。
@@ -41,6 +70,8 @@ export default function ConversationManagementPanel({ onUnauthorized }: Conversa
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [keyword, setKeyword] = useState('');
+  const [timePreset, setTimePreset] = useState<TimePreset>('all');
+  const [customRange, setCustomRange] = useState<[Dayjs, Dayjs] | null>(null);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [savedRetentionDays, setSavedRetentionDays] = useState(90);
   const [savedMaxMessages, setSavedMaxMessages] = useState(200);
@@ -175,14 +206,31 @@ export default function ConversationManagementPanel({ onUnauthorized }: Conversa
 
   const filtered = useMemo(() => {
     const lower = keyword.trim().toLowerCase();
-    if (lower === '') return conversations;
-    return conversations.filter(
-      (item) =>
-        item.title.toLowerCase().includes(lower) ||
-        item.id.toLowerCase().includes(lower) ||
-        (item.prompt_title ?? '').toLowerCase().includes(lower),
-    );
-  }, [conversations, keyword]);
+    let start: Dayjs | null = null;
+    let end: Dayjs | null = null;
+    if (timePreset === 'custom' && customRange !== null) {
+      start = customRange[0].startOf('day');
+      end = customRange[1].endOf('day');
+    } else if (timePreset !== 'all' && timePreset !== 'custom') {
+      start = timeStartOfPreset(timePreset);
+      end = dayjs().endOf('day');
+    }
+    return conversations.filter((item) => {
+      if (lower !== '') {
+        const matched =
+          item.title.toLowerCase().includes(lower) ||
+          item.id.toLowerCase().includes(lower) ||
+          (item.prompt_title ?? '').toLowerCase().includes(lower);
+        if (!matched) return false;
+      }
+      if (start !== null || end !== null) {
+        const updated = dayjs(item.updated_at);
+        if (start !== null && updated.isBefore(start)) return false;
+        if (end !== null && updated.isAfter(end)) return false;
+      }
+      return true;
+    });
+  }, [conversations, customRange, keyword, timePreset]);
 
   const totalMessages = useMemo(
     () => conversations.reduce((sum, item) => sum + (item.message_count ?? 0), 0),
@@ -342,6 +390,46 @@ export default function ConversationManagementPanel({ onUnauthorized }: Conversa
           </Space>
         }
       >
+        <Flex gap={8} wrap align="center" style={{ marginBottom: 12 }}>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            最后更新：
+          </Typography.Text>
+          <Segmented<TimePreset>
+            value={timePreset === 'custom' ? ('' as TimePreset) : timePreset}
+            options={TIME_PRESET_OPTIONS}
+            onChange={(value) => {
+              setTimePreset(value);
+              setCustomRange(null);
+            }}
+            data-testid="pm-conv-time-preset"
+          />
+          <DatePicker.RangePicker
+            value={customRange}
+            allowClear
+            placeholder={['自定义开始日期', '自定义结束日期']}
+            onChange={(values) => {
+              if (values !== null && values[0] !== null && values[1] !== null) {
+                setCustomRange([values[0], values[1]]);
+                setTimePreset('custom');
+              } else {
+                setCustomRange(null);
+                setTimePreset('all');
+              }
+            }}
+            presets={[
+              { label: '今天', value: [dayjs().startOf('day'), dayjs().endOf('day')] },
+              { label: '近 7 天', value: [dayjs().subtract(6, 'day').startOf('day'), dayjs().endOf('day')] },
+              { label: '近 30 天', value: [dayjs().subtract(29, 'day').startOf('day'), dayjs().endOf('day')] },
+              { label: '近 90 天', value: [dayjs().subtract(89, 'day').startOf('day'), dayjs().endOf('day')] },
+            ]}
+            data-testid="pm-conv-time-range"
+          />
+          {(timePreset !== 'all' || keyword.trim() !== '') && (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }} data-testid="pm-conv-filter-count">
+              筛选结果 {filtered.length} / 共 {conversations.length}
+            </Typography.Text>
+          )}
+        </Flex>
         {error !== null && <Alert type="error" showIcon message={error} style={{ marginBottom: 12 }} />}
         {selectedKeys.length > 0 && (
           <Flex align="center" gap={8} style={{ marginBottom: 12 }}>
@@ -375,7 +463,12 @@ export default function ConversationManagementPanel({ onUnauthorized }: Conversa
             onChange: (keys) => setSelectedKeys(keys.map(String)),
           }}
           locale={{
-            emptyText: <EmptyState title="还没有 AI 会话" hint="在 AI 助手中发起一次对话后，这里会显示会话记录" />,
+            emptyText:
+              conversations.length === 0 ? (
+                <EmptyState title="还没有 AI 会话" hint="在 AI 助手中发起一次对话后，这里会显示会话记录" />
+              ) : (
+                <EmptyState title="没有符合条件的会话" hint="尝试切换时间范围或清空搜索关键词" />
+              ),
           }}
         />
       </Card>

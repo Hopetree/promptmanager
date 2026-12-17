@@ -19,6 +19,7 @@
 - **独立管理后台 `/admin`**：左侧菜单承载管理概览、AI 助手、模型配置、MCP 接入、API 令牌、使用统计、数据与同步、系统信息。
 - **完整 MCP**：统一工具注册表提供 21 个工具（8 只读 + 13 写入），支持无状态 Streamable HTTP `POST /mcp` 与 `promptmanager mcp` stdio；按令牌 `read`/`write` scope 鉴权；管理后台提供实时工具清单与接入配置。
 - **大模型能力**：单一 OpenAI 兼容模型配置（Base URL / API Key 加密存储 / 模型 / Temperature / 连通性测试）；AI 助手流式对话、历史会话、工具调用可视化；删除/回滚等破坏性操作需用户确认后执行。
+- **AI 会话列表时间筛选**：会话管理新增按最后更新时间筛选，提供「全部 / 今天 / 近 7 天 / 近 30 天 / 近 90 天」快捷选择与自定义日期范围（含预设）、筛选结果计数与空筛选提示。
 - **移除使用统计功能**：移除管理后台「使用统计」页面/菜单、`GET /api/usage/summary`、MCP `usage_summary` 工具、提示词 `use_count`/`last_used_at` 字段与界面展示、令牌 `last_used_at` 字段与「最近使用」列、所有取用埋点（详情查看/渲染/复制/MCP）及 `POST /api/prompts/:id/copy` 记账接口；新增迁移 `015_remove_usage_stats.sql` 删除 `usage_events` 表与 `api_tokens.last_used_at` 列；列表排序移除「最近使用」。
 - **AI 会话管理与会话自动清理**：新增迁移 `014_ai_conversation_management.sql`（`conversation_retention_days` 默认 90、`max_messages_per_conversation` 默认 200）；管理后台新增「AI 会话管理」菜单，支持全局列表（标题/关联提示词/消息数/时间）、单个/批量删除、清理空会话、按天清理与保留策略配置；服务启动及每小时自动清理过期登录会话、旧登录尝试记录、过期 AI 会话并按用户轮次裁剪超长消息；对话列表返回 `message_count`。
 - **版本修改备注随版本落库**：版本修改备注上限为 30 字（迁移 013 同步默认 AI 助手提示词约定）。新增迁移 `011_version_change_note.sql`（`prompt_versions.change_note`）；编辑器保存时填写简短备注并随新版本保存；版本表新增「修改备注」列，版本对比与详情显示备注；回滚、批量操作与 AI 修改自动带简短备注；导出/导入完整保留。移除原先仅 localStorage 的「变更备注」。
