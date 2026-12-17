@@ -62,6 +62,240 @@ func New(cfg Config) (*App, error) {
 
 func (a *App) Close() error { return a.db.Close() }
 
+type migrationFile struct {
+	version int
+	name    string
+	raw     []byte
+}
+
+// legacyV2MigrationMap：v2.0.0 曾从 008 起重新编号，与 Node 1.8/1.9 线占用的 008–010 冲突。
+// 修复后 v2 的迁移改为 011–018；如果遇到旧 v2.0.0 已写入的版本行（手工绕过或部分迁移），
+// 自动按此表把旧文件名/版本映射到新编号，不改动任何业务数据。
+type legacyV2Target struct {
+	version int
+	name    string
+}
+
+var legacyV2MigrationMap = map[string]legacyV2Target{
+	"008_ai.sql":                         {11, "011_ai.sql"},
+	"009_conversation-prompt.sql":        {12, "012_conversation-prompt.sql"},
+	"010_ai_assistant_settings.sql":      {13, "013_ai_assistant_settings.sql"},
+	"011_version_change_note.sql":        {14, "014_version_change_note.sql"},
+	"012_ai_assistant_change_note.sql":   {15, "015_ai_assistant_change_note.sql"},
+	"013_version_note_limit.sql":         {16, "016_version_note_limit.sql"},
+	"014_ai_conversation_management.sql": {17, "017_ai_conversation_management.sql"},
+	"015_remove_usage_stats.sql":         {18, "018_remove_usage_stats.sql"},
+}
+
+func loadMigrationFiles() ([]migrationFile, error) {
+	entries, err := fs.ReadDir(migrations.Files, ".")
+	if err != nil {
+		return nil, err
+	}
+	files := make([]migrationFile, 0, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".sql") {
+			continue
+		}
+		prefix := ""
+		for _, r := range name {
+			if r < '0' || r > '9' {
+				break
+			}
+			prefix += string(r)
+		}
+		if prefix == "" {
+			continue
+		}
+		version, err := strconv.Atoi(prefix)
+		if err != nil {
+			continue
+		}
+		raw, err := migrations.Files.ReadFile(name)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, migrationFile{version: version, name: name, raw: raw})
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].version < files[j].version })
+	for i := 1; i < len(files); i++ {
+		if files[i].version == files[i-1].version {
+			return nil, fmt.Errorf("迁移文件版本号重复：%s / %s", files[i-1].name, files[i].name)
+		}
+	}
+	return files, nil
+}
+
+func queryHasColumn(q interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+}, table, column string) bool {
+	rows, err := q.Query(fmt.Sprintf(`PRAGMA table_info(%s)`, table))
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk) == nil && name == column {
+			return true
+		}
+	}
+	return false
+}
+
+func triggerHasWhen(q interface {
+	QueryRow(query string, args ...any) *sql.Row
+}, name string) bool {
+	var sqlText sql.NullString
+	if err := q.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?`, name).Scan(&sqlText); err != nil || !sqlText.Valid {
+		return false
+	}
+	return strings.Contains(strings.ToUpper(sqlText.String), "WHEN")
+}
+
+func migrationChecksum(raw []byte) string { return fmt.Sprintf("%x", sha256Sum(raw)) }
+
+func insertMigrationRow(tx *sql.Tx, file migrationFile, appliedAt string, checksum bool) error {
+	if appliedAt == "" {
+		appliedAt = nowIso()
+	}
+	if checksum {
+		_, err := tx.Exec(`INSERT INTO schema_migrations (version, name, applied_at, checksum) VALUES (?, ?, ?, ?)`,
+			file.version, file.name, appliedAt, migrationChecksum(file.raw))
+		return err
+	}
+	_, err := tx.Exec(`INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`,
+		file.version, file.name, appliedAt)
+	return err
+}
+
+// reconcileLegacyMigrationRows 处理两类历史状态：
+//  1. 旧 v2.0.0 编号（008–015 对应旧 v2 文件名）：映射为新的 011–018；如果物理上已有 Node 1.8/1.9 的
+//     008/009/010 结构（prompts.remember_variables / FTS 触发器 WHEN / schema_migrations.checksum），
+//     把这些版本标记为 Node 迁移已应用，避免重复 ADD COLUMN；否则留给后续正常迁移补齐。
+//  2. 正常 Node 1.9 库（1–10 均为 Node 文件名）无需处理，后续直接执行 011–018。
+func (a *App) reconcileLegacyMigrationRows(files []migrationFile) error {
+	rows, err := a.db.Query(`SELECT version, name, applied_at FROM schema_migrations ORDER BY version ASC`)
+	if err != nil {
+		return err
+	}
+	type appliedRow struct {
+		version int
+		name    string
+		at      string
+	}
+	var applied []appliedRow
+	hasLegacy := false
+	for rows.Next() {
+		var r appliedRow
+		if err := rows.Scan(&r.version, &r.name, &r.at); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		applied = append(applied, r)
+		if _, ok := legacyV2MigrationMap[r.name]; ok {
+			hasLegacy = true
+		}
+	}
+	_ = rows.Close()
+	if !hasLegacy {
+		return nil
+	}
+	byName := map[string]migrationFile{}
+	for _, f := range files {
+		byName[f.name] = f
+	}
+	oldApplied := map[string]string{}
+	for _, r := range applied {
+		if _, ok := legacyV2MigrationMap[r.name]; ok {
+			oldApplied[r.name] = r.at
+		}
+	}
+	hasChecksum := queryHasColumn(a.db, "schema_migrations", "checksum")
+	hasRemember := queryHasColumn(a.db, "prompts", "remember_variables")
+	hasFTSWhen := triggerHasWhen(a.db, "prompts_fts_au")
+
+	tx, err := a.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, r := range applied {
+		if _, ok := legacyV2MigrationMap[r.name]; ok {
+			if _, err := tx.Exec(`DELETE FROM schema_migrations WHERE version = ? AND name = ?`, r.version, r.name); err != nil {
+				return err
+			}
+		}
+	}
+	exists := map[int]bool{}
+	txRows, err := tx.Query(`SELECT version FROM schema_migrations`)
+	if err != nil {
+		return err
+	}
+	for txRows.Next() {
+		var v int
+		if err := txRows.Scan(&v); err != nil {
+			_ = txRows.Close()
+			return err
+		}
+		exists[v] = true
+	}
+	_ = txRows.Close()
+	// 把旧 v2 约记迁移到新编号（11–18）。
+	for oldName, at := range oldApplied {
+		target := legacyV2MigrationMap[oldName]
+		if exists[target.version] {
+			continue
+		}
+		file, ok := byName[target.name]
+		if !ok {
+			return fmt.Errorf("旧迁移 %s 对应的新迁移文件 %s 不存在", oldName, target.name)
+		}
+		if err := insertMigrationRow(tx, file, at, hasChecksum); err != nil {
+			return err
+		}
+		exists[target.version] = true
+	}
+	// 旧 v2 行占了 Node 的 8–10 编号时：按物理结构补记 Node 迁移已应用，避免重复 ADD COLUMN。
+	nodePhysical := []struct {
+		version int
+		name    string
+		present bool
+	}{
+		{8, "008_remember-variables.sql", hasRemember},
+		{9, "009_fts-update-when.sql", hasFTSWhen},
+		{10, "010_migration-checksums.sql", hasChecksum},
+	}
+	for _, n := range nodePhysical {
+		if exists[n.version] || !n.present {
+			continue
+		}
+		file, ok := byName[n.name]
+		if !ok {
+			return fmt.Errorf("缺少兼容迁移文件 %s", n.name)
+		}
+		if err := insertMigrationRow(tx, file, nowIso(), hasChecksum); err != nil {
+			return err
+		}
+		exists[n.version] = true
+	}
+	return tx.Commit()
+}
+
+func (a *App) backfillMigrationChecksums(files []migrationFile) {
+	if !queryHasColumn(a.db, "schema_migrations", "checksum") {
+		return
+	}
+	for _, f := range files {
+		_, _ = a.db.Exec(`UPDATE schema_migrations SET checksum = ? WHERE version = ? AND name = ? AND checksum IS NULL`,
+			migrationChecksum(f.raw), f.version, f.name)
+	}
+}
+
 func (a *App) migrate() error {
 	if _, err := a.db.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
 		version INTEGER PRIMARY KEY,
@@ -70,37 +304,13 @@ func (a *App) migrate() error {
 	)`); err != nil {
 		return err
 	}
-	entries, err := fs.ReadDir(migrations.Files, ".")
+	files, err := loadMigrationFiles()
 	if err != nil {
 		return err
 	}
-	type mig struct {
-		version int
-		name    string
+	if err := a.reconcileLegacyMigrationRows(files); err != nil {
+		return err
 	}
-	var files []mig
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".sql") {
-			continue
-		}
-		prefix := name
-		for i, r := range name {
-			if r < '0' || r > '9' {
-				prefix = name[:i]
-				break
-			}
-		}
-		if prefix == "" {
-			continue
-		}
-		v, err := strconv.Atoi(prefix)
-		if err != nil {
-			continue
-		}
-		files = append(files, mig{v, name})
-	}
-	sort.Slice(files, func(i, j int) bool { return files[i].version < files[j].version })
 	done := map[int]bool{}
 	rows, err := a.db.Query(`SELECT version FROM schema_migrations`)
 	if err != nil {
@@ -119,30 +329,26 @@ func (a *App) migrate() error {
 		if done[m.version] {
 			continue
 		}
-		raw, err := migrations.Files.ReadFile(m.name)
-		if err != nil {
-			return err
-		}
 		tx, err := a.db.Begin()
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(string(raw)); err != nil {
+		if _, err := tx.Exec(string(m.raw)); err != nil {
 			_ = tx.Rollback()
 			return fmt.Errorf("迁移 %s 失败: %w", m.name, err)
 		}
-		if _, err := tx.Exec(`INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`, m.version, m.name, nowIso()); err != nil {
+		hasChecksum := queryHasColumn(tx, "schema_migrations", "checksum")
+		if err := insertMigrationRow(tx, m, nowIso(), hasChecksum); err != nil {
 			_ = tx.Rollback()
 			return err
 		}
 		if err := tx.Commit(); err != nil {
 			return err
 		}
-		a.schemaV = m.version
+		done[m.version] = true
 	}
-	if a.schemaV == 0 {
-		_ = a.db.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&a.schemaV)
-	}
+	a.backfillMigrationChecksums(files)
+	_ = a.db.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&a.schemaV)
 	return nil
 }
 

@@ -3,7 +3,7 @@
 **轻量、自托管、数据自持的 Prompt 管理器。** Go 单二进制 + SQLite + React/antd 前端，一个进程、一个端口、一个数据库文件；内置完整 MCP 工具面与基于大模型的对话式管理。
 
 - **部署零依赖**：Docker 最终镜像为 distroless 静态镜像，容器里只有一个 Go 进程（无 Node、无 shell）。
-- **数据兼容**：沿用 SQLite（WAL、FTS5 trigram），启动时自动执行内嵌迁移到 v15；原 1.x 的 `pm.db`、账号口令、API Token、同步配置可直接继续使用。
+- **数据兼容**：沿用 SQLite（WAL、FTS5 trigram），启动时自动执行内嵌迁移到 v18；原 1.x 的 `pm.db`、账号口令、API Token、同步配置可直接继续使用。
 - **前端**：React 19 + antd 6 + Vite，构建产物内嵌进 Go 二进制。
 - **字段语义**：`user_prompt` 是唯一复制给 Agent 执行的完整自包含内容，也是变量提取/渲染的唯一来源；优化要求只以定向对话中用户当次说的内容为准。旧版 `system_prompt` 已彻底弃用（仅保留数据库旧列兼容，不展示、不进 API/工具、不参与复制/渲染）。
 - **不记录使用统计**：没有取用次数/通道统计/最近使用时间；查看、渲染、复制、MCP 调用均不写统计记录。
@@ -16,13 +16,13 @@
 ```bash
 docker compose up -d --build
 # 或者直接：
-docker build -t promptmanager:2.0.0 .
-docker run -d --name promptmanager -p 8767:8767 -v "$PWD/data:/data" promptmanager:2.0.0
+docker build -t promptmanager:2.0.1 .
+docker run -d --name promptmanager -p 8767:8767 -v "$PWD/data:/data" promptmanager:2.0.1
 
 # 首次设置管理员口令（从 stdin 读取，不进入环境变量、不进镜像）
 printf '%s\n' '你的强口令' | docker exec -i promptmanager /app/promptmanager user set-password --username admin
 
-curl -s http://127.0.0.1:8767/healthz   # {"status":"ok","version":"2.0.0"}
+curl -s http://127.0.0.1:8767/healthz   # {"status":"ok","version":"2.0.1"}
 ```
 
 > 容器内以 nonroot（uid 65532）运行；使用宿主目录挂载时请确保目录属主可写：`sudo chown -R 65532:65532 ./data`。
@@ -117,9 +117,11 @@ promptmanager version
 ## 从 1.x 升级
 
 1. 备份 `DATA_DIR/pm.db`（建议连同 `-wal` / `-shm` 或先导出 JSON）。
-2. 停旧服务，使用新 Go 镜像/二进制指向同一 `DATA_DIR` 启动；启动时自动迁移到 schema v15（新增 AI 配置/会话/助手设置/版本备注/会话保留策略等表列，移除旧使用统计数据）。
+2. 停旧服务，使用新 Go 镜像/二进制指向同一 `DATA_DIR` 启动；启动时自动迁移到 schema v18：兼容 Node 1.8/1.9 线的 008–010（变量记忆列、FTS WHEN 触发器、schema_migrations.checksum），v2 新迁移固定为 011–018；旧 v2.0.0 曾使用的 008–015 旧编号会被自动识别并重映射到 011–018（不需要手工改库）。
 3. 原有管理员用户名口令、会话、API Token（含 `token_enc` 密文）、文件夹/标签/提示词/版本、同步配置保持不变；`system_prompt` 旧列仅兼容保留、不再使用并在下次更新时清空。
 4. 旧 `node bin/pm.mjs ...` 命令替换为 `promptmanager ...`；旧 Node 服务不再需要。
+
+> **v2.0.1 迁移修复说明**：v2.0.0 曾将自身 8 条迁移从 008 编号，与 Node 1.8/1.9 线的 008–010 冲突。v2.0.1 起迁移文件后移为 011–018，并包含 Node 008–010 兼容迁移；升级时会自动处理 v1.9 库、v7 老库、空库以及已手工绕过 v2.0.0 的库，无需人工修改 `schema_migrations`。
 
 ## 构建与测试
 

@@ -4,7 +4,8 @@
 
 - **后端**：Go 1.26 单二进制（`cmd/promptmanager` + `internal/app`），标准库 `net/http` 路由，SQLite 使用 `modernc.org/sqlite`（纯 Go，WAL + FTS5 trigram）。
 - **前端**：React 19 + antd 6 + Vite，源码 `web/`；构建产物 `dist/web` 通过 `scripts/sync-web.mjs` 复制到 `internal/webdist/files` 并用 `go:embed` 内嵌。
-- **数据库**：`migrations/*.sql` 内嵌（`go:embed`），`schema_migrations` 记录版本；当前 schema v15（008 AI 配置/对话/待确认动作，009 对话绑定 prompt_id，010 AI 助手系统提示词配置，011 版本修改备注 change_note，012 默认提示词补充 change_note 约定，013 备注 30 字上限，014 AI 会话保留策略，015 移除使用统计）。已应用的 001–015 迁移不要修改；新增迁移从 016_ 开始。
+- **数据库**：`migrations/*.sql` 内嵌（`go:embed`），`schema_migrations` 记录版本；当前 schema v18：001–007 原始结构；008–010 为兼容 Node 1.8/1.9 线的迁移（008 变量记忆列、009 FTS WHEN 触发器、010 schema_migrations.checksum）；011–018 为 v2 自有迁移（AI 配置/对话/助手设置/版本备注/会话保留策略/移除使用统计）。已应用的 001–018 迁移不要修改；新增迁移从 019_ 开始。
+- **迁移编号兼容**：v2.0.0 曾把自有迁移编号为 008–015，与 Node 1.8/1.9 冲突。`internal/app/migrate()` 会识别旧 v2 名称行（`legacyV2MigrationMap`）并自动映射到 011–018；若旧行占用了 8–10 且物理上已有 Node 结构（remember_variables / FTS WHEN / checksum），会补记对应的 Node 迁移行；不要手工修改 `schema_migrations`。
 - **单一能力层**：`internal/app/mcp.go` 的 `tools()` 注册表同时服务 MCP（HTTP + stdio）和 LLM 对话；新增能力只改注册表，MCP 清单页面会自动显示。
 - **管理后台**：`web/src/components/AdminView.tsx`（`/admin` 独立页面 + 左侧菜单），面板在 `AdminPanels.tsx` / `ChatPanel.tsx`。
 - **提示词定向对话**：`ChatPanel` 支持 `promptId/promptTitle`；`POST /api/llm/chat` 新会话可带 `prompt_id`，后端把提示词 id 注入 system prompt；`GET /api/llm/conversations?prompt_id=N` 按提示词筛选；`GET .../messages` 返回 `pending_actions` 以恢复待确认卡片。
