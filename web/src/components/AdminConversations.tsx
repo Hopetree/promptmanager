@@ -346,6 +346,12 @@ export default function ConversationManagementPanel({ onUnauthorized }: Conversa
               allowClear
               placeholder={['开始日期', '结束日期']}
               style={{ width: 250 }}
+              presets={[
+                { label: '今天', value: [dayjs().startOf('day'), dayjs().endOf('day')] },
+                { label: '近 7 天', value: [dayjs().subtract(6, 'day').startOf('day'), dayjs().endOf('day')] },
+                { label: '近 30 天', value: [dayjs().subtract(29, 'day').startOf('day'), dayjs().endOf('day')] },
+                { label: '近 90 天', value: [dayjs().subtract(89, 'day').startOf('day'), dayjs().endOf('day')] },
+              ]}
               onChange={(values) => {
                 if (values !== null && values[0] !== null && values[1] !== null) {
                   setCustomRange([values[0], values[1]]);
