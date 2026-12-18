@@ -196,6 +196,10 @@ export default function PromptEditor({
 
   const save = async (): Promise<void> => {
     // FR-45：新建是"内存草稿 → 点保存才创建"；这里才第一次碰服务端
+    if (!isNew && prompt.id < 1) {
+      message.error('提示词状态异常（缺少有效 ID），请刷新页面后重试');
+      return;
+    }
 
     let values: EditorForm;
     try {
@@ -244,6 +248,7 @@ export default function PromptEditor({
   };
 
   const remove = async (): Promise<void> => {
+    if (isNew || prompt.id < 1) return;
     try {
       await api.deletePrompt(prompt.id);
       message.success('已删除');
@@ -258,6 +263,8 @@ export default function PromptEditor({
   };
 
   const userPrompt = Form.useWatch('user_prompt', form) ?? '';
+  // 草稿（id=0）一律按"未保存"处理，避免任何子面板把 0 当作真实 id 发请求。
+  const panelPromptId = isNew || prompt.id < 1 ? null : prompt.id;
 
   const formColumn = (
     <Card styles={{ body: { padding: 16 } }}>
@@ -509,7 +516,7 @@ export default function PromptEditor({
           <div data-testid="pm-panel-variables">
             <Card size="small" title="变量填值" styles={{ body: { padding: 12 } }}>
               <Suspense fallback={<LazyFallback label="正在加载变量…" />}>
-                <LazyVariablePanel promptId={isNew ? null : prompt.id} onUnauthorized={onUnauthorized} />
+                <LazyVariablePanel promptId={panelPromptId} onUnauthorized={onUnauthorized} />
               </Suspense>
             </Card>
           </div>
@@ -525,7 +532,7 @@ export default function PromptEditor({
             >
               <Suspense fallback={<LazyFallback label="正在加载版本…" />}>
                 <LazyVersionPanel
-                  promptId={isNew ? null : prompt.id}
+                  promptId={panelPromptId}
                   refreshKey={versionRefreshKey}
                   onRollbackDone={() => void reloadFromServer()}
                   onUnauthorized={onUnauthorized}

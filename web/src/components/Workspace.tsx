@@ -246,19 +246,22 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
   /** AI 工具修改了库内资源：刷新列表/筛选，并同步当前打开的详情与分栏右栏。 */
   const handleAiDataChanged = useCallback((): void => {
     refresh();
-    const reload = (current: Prompt | null, apply: (next: Prompt | null) => void): void => {
-      if (current === null || current.id === 0) return;
+    const reload = (channel: string, current: Prompt | null, apply: (next: Prompt | null) => void): void => {
+      if (current === null || current.id < 1) return;
+      const seq = req.begin(channel);
       void (async () => {
         try {
-          apply(await api.getPrompt(current.id));
+          const fresh = await api.getPrompt(current.id);
+          if (req.isLatest(channel, seq)) apply(fresh);
         } catch (error) {
+          if (!req.isLatest(channel, seq)) return;
           if (error instanceof ApiError && error.status === 404) apply(null);
         }
       })();
     };
-    reload(selected, setSelected);
-    reload(detail, setDetail);
-  }, [detail, refresh, selected]);
+    reload('ai-selected', selected, setSelected);
+    reload('ai-detail', detail, setDetail);
+  }, [detail, refresh, req, selected]);
 
   useEffect(() => writePref('pm-use-sort', useSort), [useSort]);
   useEffect(() => writePref('pm-view-mode', viewMode), [viewMode]);
@@ -361,10 +364,16 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
         if (isMobile) setEditorOpen(true);
         else setView('editor');
       } catch (error) {
-        if (req.isLatest('editor', seq)) notify(error);
+        if (!req.isLatest('editor', seq)) return;
+        if (error instanceof ApiError && error.status === 404) {
+          message.warning('这条提示词已不存在，已刷新列表');
+          refresh();
+          return;
+        }
+        notify(error);
       }
     },
-    [isMobile, notify, req],
+    [isMobile, message, notify, refresh, req],
   );
 
   /** FR-55：从编辑器回到"详情"（分栏右栏 / 详情弹层），而不是回列表。 */
@@ -388,10 +397,16 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
         if (!isMobile && viewMode === 'split') setSelected(fresh);
         else setDetail(fresh);
       } catch (error) {
-        if (req.isLatest('detail', seq)) notify(error);
+        if (!req.isLatest('detail', seq)) return;
+        if (error instanceof ApiError && error.status === 404) {
+          message.warning('这条提示词已不存在，已刷新列表');
+          refresh();
+          return;
+        }
+        notify(error);
       }
     },
-    [isMobile, notify, req, viewMode],
+    [isMobile, message, notify, refresh, req, viewMode],
   );
 
   /** FR-51：点 logo = 回主页 —— 视图回分栏、清搜索与全部筛选、取消选中、回到列表顶部。 */
@@ -487,10 +502,10 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
         message.success(label);
         if (action === 'delete') {
           // 被删条目若正被详情 / 编辑器持有，清掉，避免继续指向已不存在的记录
+          if (editing !== null && ids.includes(editing.id)) closeEditor();
           const drop = (prev: Prompt | null): Prompt | null => (prev !== null && ids.includes(prev.id) ? null : prev);
           setSelected(drop);
           setDetail(drop);
-          setEditing(drop);
         }
         refresh();
         return true;
@@ -499,7 +514,7 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
         return false;
       }
     },
-    [message, notify, refresh],
+    [closeEditor, editing, message, notify, refresh],
   );
 
   /** 分栏中栏的展示顺序（与 UseView 共用 orderPrompts，保证"第一条"一致）。 */
@@ -534,12 +549,23 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
 
   const removePrompt = useCallback(
     async (prompt: Prompt): Promise<void> => {
+      const clearReferences = (): void => {
+        if (editing?.id === prompt.id) closeEditor();
+        setSelected((prev) => (prev !== null && prev.id === prompt.id ? null : prev));
+        setDetail((prev) => (prev !== null && prev.id === prompt.id ? null : prev));
+      };
       try {
         await api.deletePrompt(prompt.id);
         message.success('已删除');
-        if (editing?.id === prompt.id) closeEditor();
+        clearReferences();
         refresh();
       } catch (error) {
+        if (error instanceof ApiError && error.status === 404) {
+          message.warning('这条提示词已不存在，已刷新列表');
+          clearReferences();
+          refresh();
+          return;
+        }
         notify(error);
       }
     },
@@ -841,12 +867,20 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
             selected={selected}
             onSelect={(prompt) => void openDetail(prompt)}
             onReload={(prompt) => {
+              const seq = req.begin('reload-selected');
               void (async () => {
                 try {
                   const fresh = await api.getPrompt(prompt.id);
+                  if (!req.isLatest('reload-selected', seq)) return;
                   setSelected(fresh);
                 } catch (error) {
-                  notify(error);
+                  if (!req.isLatest('reload-selected', seq)) return;
+                  if (error instanceof ApiError && error.status === 404) {
+                    setSelected(null);
+                    message.warning('这条提示词已不存在，已刷新列表');
+                  } else {
+                    notify(error);
+                  }
                 }
                 refresh();
               })();
@@ -950,11 +984,20 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
         tags={tags}
         onMetaChange={(prompt, patch) => void patchPromptMeta(prompt, patch)}
         onReload={(prompt) => {
+          const seq = req.begin('reload-detail');
           void (async () => {
             try {
-              setDetail(await api.getPrompt(prompt.id));
+              const fresh = await api.getPrompt(prompt.id);
+              if (!req.isLatest('reload-detail', seq)) return;
+              setDetail(fresh);
             } catch (error) {
-              notify(error);
+              if (!req.isLatest('reload-detail', seq)) return;
+              if (error instanceof ApiError && error.status === 404) {
+                setDetail(null);
+                message.warning('这条提示词已不存在，已刷新列表');
+              } else {
+                notify(error);
+              }
             }
             refresh();
           })();

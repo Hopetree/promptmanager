@@ -94,6 +94,10 @@ export function usePromptCopy(onUnauthorized: () => void): PromptCopier {
 
   const copyPrompt = useCallback(
     async (prompt: Prompt): Promise<void> => {
+      if (prompt.id < 1) {
+        message.warning('提示词尚未保存，无法复制');
+        return;
+      }
       if (hasVariables(prompt.user_prompt)) {
         setVarsTarget({ prompt, action: 'copy' });
         return;
@@ -107,18 +111,22 @@ export function usePromptCopy(onUnauthorized: () => void): PromptCopier {
         setBusyId(null);
       }
     },
-    [copyText, handleError],
+    [copyText, handleError, message],
   );
 
   const exportPrompt = useCallback(
     (prompt: Prompt): void => {
+      if (prompt.id < 1) {
+        message.warning('提示词尚未保存，无法导出');
+        return;
+      }
       if (hasVariables(prompt.user_prompt)) {
         setVarsTarget({ prompt, action: 'export' });
         return;
       }
       downloadPrompt(prompt, prompt.user_prompt);
     },
-    [downloadPrompt],
+    [downloadPrompt, message],
   );
 
   const exportSource = useCallback(
@@ -130,6 +138,11 @@ export function usePromptCopy(onUnauthorized: () => void): PromptCopier {
 
   const confirmVars = useCallback(
     async (prompt: Prompt, values: Record<string, string>): Promise<void> => {
+      if (prompt.id < 1) {
+        message.warning('提示词尚未保存，无法执行操作');
+        setVarsTarget(null);
+        return;
+      }
       const action = varsTarget?.action ?? 'copy';
       setBusyId(prompt.id);
       try {
@@ -146,7 +159,7 @@ export function usePromptCopy(onUnauthorized: () => void): PromptCopier {
         setBusyId(null);
       }
     },
-    [copyText, downloadPrompt, handleError, varsTarget],
+    [copyText, downloadPrompt, handleError, message, varsTarget],
   );
 
   return {

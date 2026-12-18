@@ -2,12 +2,13 @@ import { CopyOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { App as AntdApp, Alert, Button, Card, Flex, Form, Input, Space, Tag } from 'antd';
 import { useEffect, useState } from 'react';
 import { api, ApiError, describeError } from '../api';
+import { useLatestRequests } from '../use-latest-requests';
 import { writeClipboard } from '../use-copy';
 import type { RenderResult } from '../types';
 import { ErrorState, LoadingState } from './States';
 
 interface VariablePanelProps {
-  /** null = 这条还没保存（新建草稿）→ 不请求服务端，显示占位 */
+  /** null（或无效 id）= 这条还没保存（新建草稿）→ 不请求服务端，显示占位 */
   promptId: number | null;
   onUnauthorized: () => void;
 }
@@ -15,50 +16,57 @@ interface VariablePanelProps {
 /** 变量填值面板：`/variables` 取变量与默认值 → 填值 → `/render` 出成品 → 一键复制。 */
 export default function VariablePanel({ promptId, onUnauthorized }: VariablePanelProps) {
   const { message } = AntdApp.useApp();
+  const req = useLatestRequests();
+  const validPromptId = promptId !== null && promptId > 0 ? promptId : null;
   const [variables, setVariables] = useState<string[] | null>(null);
   const [defaults, setDefaults] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [rendering, setRendering] = useState(false);
   const [result, setResult] = useState<RenderResult | null>(null);
   const [form] = Form.useForm<Record<string, string>>();
 
   useEffect(() => {
-    if (promptId === null) {
+    req.begin('render');
+    setRendering(false);
+    setResult(null);
+    if (validPromptId === null) {
+      req.begin('variables');
       setVariables([]);
       setDefaults({});
       setLoading(false);
-      setResult(null);
+      setLoadError(null);
       return;
     }
-    let alive = true;
+    const seq = req.begin('variables');
     setLoading(true);
-    setResult(null);
+    setLoadError(null);
     form.resetFields();
     void (async () => {
       try {
-        const response = await api.variables(promptId);
-        if (alive) {
-          setVariables(response.variables);
-          setDefaults(response.defaults ?? {});
-        }
+        const response = await api.variables(validPromptId);
+        if (!req.isLatest('variables', seq)) return;
+        setVariables(response.variables);
+        setDefaults(response.defaults ?? {});
       } catch (error) {
+        if (!req.isLatest('variables', seq)) return;
         if (error instanceof ApiError && error.status === 401) {
           onUnauthorized();
           return;
         }
-        message.error(describeError(error));
-        if (alive) setVariables([]);
+        const text = describeError(error);
+        setLoadError(text);
+        message.error(text);
+        setVariables(null);
       } finally {
-        if (alive) setLoading(false);
+        if (req.isLatest('variables', seq)) setLoading(false);
       }
     })();
-    return () => {
-      alive = false;
-    };
-  }, [form, message, onUnauthorized, promptId]);
+  }, [form, message, onUnauthorized, req, validPromptId]);
 
   const render = async (): Promise<void> => {
-    if (promptId === null) return;
+    if (validPromptId === null) return;
+    const seq = req.begin('render');
     const values = form.getFieldsValue();
     setRendering(true);
     try {
@@ -67,15 +75,18 @@ export default function VariablePanel({ promptId, onUnauthorized }: VariablePane
       for (const [key, value] of Object.entries(values)) {
         if (typeof value === 'string' && value !== '') filled[key] = value;
       }
-      setResult(await api.render(promptId, filled));
+      const response = await api.render(validPromptId, filled);
+      if (!req.isLatest('render', seq)) return;
+      setResult(response);
     } catch (error) {
+      if (!req.isLatest('render', seq)) return;
       if (error instanceof ApiError && error.status === 401) {
         onUnauthorized();
         return;
       }
       message.error(describeError(error));
     } finally {
-      setRendering(false);
+      if (req.isLatest('render', seq)) setRendering(false);
     }
   };
 
@@ -89,12 +100,12 @@ export default function VariablePanel({ promptId, onUnauthorized }: VariablePane
     return <LoadingState rows={3} label="正在提取变量…" />;
   }
 
-  if (promptId === null) {
+  if (validPromptId === null) {
     return <Alert type="info" showIcon message="保存后可以在这里填变量并渲染。" />;
   }
 
   if (variables === null) {
-    return <ErrorState message="变量读取失败" />;
+    return <ErrorState message={loadError === null ? '变量读取失败' : `变量读取失败：${loadError}`} />;
   }
 
   if (variables.length === 0) {

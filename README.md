@@ -16,13 +16,13 @@
 ```bash
 docker compose up -d --build
 # 或者直接：
-docker build -t promptmanager:2.2.1 .
-docker run -d --name promptmanager -p 8767:8767 -v "$PWD/data:/data" promptmanager:2.2.1
+docker build -t promptmanager:2.2.2 .
+docker run -d --name promptmanager -p 8767:8767 -v "$PWD/data:/data" promptmanager:2.2.2
 
 # 首次设置管理员口令（从 stdin 读取，不进入环境变量、不进镜像）
 printf '%s\n' '你的强口令' | docker exec -i promptmanager /app/promptmanager user set-password --username admin
 
-curl -s http://127.0.0.1:8767/healthz   # {"status":"ok","version":"2.2.1"}
+curl -s http://127.0.0.1:8767/healthz   # {"status":"ok","version":"2.2.2"}
 ```
 
 > 容器内以 nonroot（uid 65532）运行；使用宿主目录挂载时请确保目录属主可写：`sudo chown -R 65532:65532 ./data`。

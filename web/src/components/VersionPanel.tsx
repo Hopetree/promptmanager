@@ -15,7 +15,7 @@ import {
   theme,
 } from 'antd';
 import type { TableProps } from 'antd';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, describeError } from '../api';
 import { formatDateTime } from '../pure';
 import type { VersionSummary } from '../types';
@@ -51,38 +51,50 @@ export default function VersionPanel({ promptId, refreshKey, onRollbackDone, onU
   const [diff, setDiff] = useState('');
   const [diffLoading, setDiffLoading] = useState(false);
   const [detailNo, setDetailNo] = useState<number | null>(null);
+  const diffSeqRef = useRef(0);
+  const validPromptId = promptId !== null && promptId > 0 ? promptId : null;
 
   const loadDiff = useCallback(
     async (fromValue: number | null, toValue: number | null) => {
-      if (fromValue === null || toValue === null || promptId === null) return;
+      if (fromValue === null || toValue === null || validPromptId === null) return;
+      const seq = ++diffSeqRef.current;
       setDiffLoading(true);
       try {
-        const result = await api.diff(promptId, fromValue, toValue);
+        const result = await api.diff(validPromptId, fromValue, toValue);
+        if (seq !== diffSeqRef.current) return;
         setDiff(result.diff);
       } catch (error) {
+        if (seq !== diffSeqRef.current) return;
         if (error instanceof ApiError && error.status === 401) {
           onUnauthorized();
           return;
         }
         message.error(describeError(error));
       } finally {
-        setDiffLoading(false);
+        if (seq === diffSeqRef.current) setDiffLoading(false);
       }
     },
-    [message, onUnauthorized, promptId],
+    [message, onUnauthorized, validPromptId],
   );
 
   useEffect(() => {
-    if (promptId === null) {
+    // 切换提示词 / 刷新时作废旧 diff 请求，避免旧响应回写新面板。
+    diffSeqRef.current += 1;
+    setDiff('');
+    setDiffLoading(false);
+    if (validPromptId === null) {
       setVersions([]);
       setLoading(false);
+      setFrom(null);
+      setTo(null);
+      setDetailNo(null);
       return;
     }
     let alive = true;
     setLoading(true);
     void (async () => {
       try {
-        const result = await api.versions(promptId);
+        const result = await api.versions(validPromptId);
         if (!alive) return;
         setVersions(result.items);
         /**
@@ -101,6 +113,7 @@ export default function VersionPanel({ promptId, refreshKey, onRollbackDone, onU
         setDetailNo(newest);
         if (previous !== null && newest !== null) await loadDiff(previous, newest);
       } catch (error) {
+        if (!alive) return;
         if (error instanceof ApiError && error.status === 401) {
           onUnauthorized();
           return;
@@ -112,14 +125,15 @@ export default function VersionPanel({ promptId, refreshKey, onRollbackDone, onU
     })();
     return () => {
       alive = false;
+      diffSeqRef.current += 1;
     };
-  }, [loadDiff, message, onUnauthorized, promptId, refreshKey]);
+  }, [loadDiff, message, onUnauthorized, refreshKey, validPromptId]);
 
   const rollback = async (versionNo: number): Promise<void> => {
-    if (promptId === null) return;
+    if (validPromptId === null) return;
     try {
       const latestVersionNo = versions[versions.length - 1]?.version_no ?? 0;
-      const updated = await api.rollback(promptId, versionNo);
+      const updated = await api.rollback(validPromptId, versionNo);
       if (updated.version_no > latestVersionNo) {
         message.success(`已回滚到 v${String(versionNo)}（已生成新版本）`);
       } else {

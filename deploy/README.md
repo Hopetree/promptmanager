@@ -41,8 +41,8 @@ curl -s http://127.0.0.1:8767/healthz
 ## 容器
 
 ```bash
-docker build -t promptmanager:2.2.1 .
-docker run -d --name promptmanager -p 8767:8767 -v /data/promptmanager:/data promptmanager:2.2.1
+docker build -t promptmanager:2.2.2 .
+docker run -d --name promptmanager -p 8767:8767 -v /data/promptmanager:/data promptmanager:2.2.2
 printf '%s\n' '你的强口令' | docker exec -i promptmanager /app/promptmanager user set-password --username admin
 ```
 
