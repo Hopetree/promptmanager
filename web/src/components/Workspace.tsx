@@ -762,6 +762,9 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
           onDirtyChange={reportDirty}
           onSaved={(prompt) => {
             setIsNew(false);
+            // 新建草稿的 id 是 0：applyPromptUpdate 按 id 合并不会替换草稿，
+            // 必须显式把 editing 切到服务端返回的新 prompt，否则右侧变量/版本面板会请求 /api/prompts/0/* 报 404。
+            setEditing(prompt);
             applyPromptUpdate(prompt);
             refresh();
           }}

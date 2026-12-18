@@ -11,7 +11,7 @@
 services:
   promptmanager:
     build: .
-    image: promptmanager:2.2.0
+    image: promptmanager:2.2.1
     container_name: promptmanager
     restart: unless-stopped
     ports:
