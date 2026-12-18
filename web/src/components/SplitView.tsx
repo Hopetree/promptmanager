@@ -28,6 +28,7 @@ interface SplitViewProps {
   onSelect: (prompt: Prompt) => void;
   busy: boolean;
   onCopy: (prompt: Prompt) => void;
+  onExport: (prompt: Prompt) => void;
   onDelete: (prompt: Prompt) => void;
   onEdit: (prompt: Prompt) => void;
   /** 直接进入针对这条提示词的 AI 修改对话 */
@@ -69,6 +70,7 @@ export default function SplitView({
   onSelect,
   busy,
   onCopy,
+  onExport,
   onDelete,
   onEdit,
   onAiEdit,
@@ -174,6 +176,7 @@ export default function SplitView({
               prompt={selected}
               busy={busy}
               onCopy={onCopy}
+              onExport={onExport}
               onDelete={onDelete}
               onEdit={onEditDetail}
               onAiEdit={onAiEdit}

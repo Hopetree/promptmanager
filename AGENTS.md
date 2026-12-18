@@ -15,6 +15,7 @@
 - **版本生成规则（FR-129）**：只有内容字段（`title` / `user_prompt` / `notes`；`system_prompt` 已弃用不参与）真的变化时才 `version_no + 1`、写版本快照并更新 `updated_at`；收藏/移动/标签/变量记忆开关/排序不产生版本；回滚内容与当前一致时不产生新版本。`prompt_versions.change_note`（迁移 014/015/016，最多 30 字）随版本持久化，创建/更新必填口径仅针对会生成新版本的更新；回滚自动生成简短备注；导出/导入随版本保留。
 - **变量记忆与填值**：填值弹窗与编辑器变量面板均为多行 TextArea；有默认值的变量可留空并显示「可留空」；填值弹窗「清空」清表单并删本地记忆；编辑器保存关闭记忆时也删本地残留。
 - **复制源码 / Markdown**：详情正文工具行与编辑器字段旁「复制源码」零请求复制模板原文（保留变量）；Markdown 预览使用 Chroma 输出 `hljs-*` 类名 + `web/src/styles/markdown.css` 主题变量（`--pm-code-*`），代码高亮跟随应用明暗主题。
+- **单条导出 .md**：`web/src/export-md.ts` 用 Blob 下载（零新增后端接口、无迁移）。无变量直接导出 `user_prompt`；含变量的提示词复用填值弹窗（`VarsDialog` `mode="export"`），确认后走 `/render` 下载渲染结果，并可选择导出保留 `{{变量}}` 的原始模板；文件名由 `pure.ts` 的 `exportMarkdownFileName` 清洗（非法路径字符/空标题/超长/Windows 保留名）。入口在详情底部操作条（`pm-detail-export`）、表格/卡片行（`pm-export-<id>`），分栏右栏复用详情组件。
 - **列表文件夹计数**：`GET /api/prompts?include=folder_counts` 单请求返回 `folder_counts`（含后代子文件夹计数），前端不再对每个文件夹发 N+1 请求。
 - **前端稳健性**：未保存离开保护（`useUnsavedGuard` + `UnsavedDialog`，覆盖返回/面包屑/列表切换/新建/登出/管理跳转/Ctrl+K/`/`/Esc 与 `beforeunload`，确认弹窗打开时其他快捷键不插队）；编辑器只在切换条目时重填表单；请求竞态「最后一次发出者赢」；401 由 `web/src/session.ts` 单点通知退出；错误文案优先服务端 message/details。
 - **已移除使用统计**：`usage_events` 表已删除，`api_tokens.last_used_at` 已删除；不再记录/返回提示词取用次数或最近使用时间，不提供使用统计菜单/接口/MCP 工具；复制、渲染、详情查看与 MCP 调用都不写统计副作用。

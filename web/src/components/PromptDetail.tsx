@@ -3,14 +3,15 @@ import {
   CompressOutlined,
   CopyOutlined,
   DeleteOutlined,
+  DownloadOutlined,
   EditOutlined,
   ExpandOutlined,
   HistoryOutlined,
   RobotOutlined,
 } from '@ant-design/icons';
-import { App as AntdApp, Button, Drawer, Flex, Modal, Popconfirm, Segmented, Select, Space, Switch, Tag, TreeSelect, Typography, theme } from 'antd';
+import { App as AntdApp, Button, Drawer, Flex, Modal, Popconfirm, Segmented, Select, Space, Switch, Tag, Tooltip, TreeSelect, Typography, theme } from 'antd';
 import { Suspense, useRef, useState } from 'react';
-import { buildFolderTree, formatDateTime } from '../pure';
+import { buildFolderTree, formatDateTime, hasVariables } from '../pure';
 import type { Folder, Prompt, Tag as PromptTag } from '../types';
 import { LazyMarkdownPreview, LazyVersionPanel } from '../lazy';
 import { writeClipboard } from '../clipboard';
@@ -28,6 +29,8 @@ export interface PromptDetailPanelProps {
   busy: boolean;
   /** 复制提示词（含变量时由调用方弹填值对话框） */
   onCopy: (prompt: Prompt) => void;
+  /** 导出 .md（含变量时由调用方弹填值对话框；无变量直接下载原文） */
+  onExport: (prompt: Prompt) => void;
   /** 删除（危险色 + 二次确认；testid 用 pm-detail-delete，**不以 pm-delete- 开头**） */
   onDelete: (prompt: Prompt) => void;
   /** 去编辑（打开编辑器改这一条） */
@@ -64,6 +67,7 @@ export function PromptDetailPanel({
   prompt,
   busy,
   onCopy,
+  onExport,
   onDelete,
   onEdit,
   onAiEdit,
@@ -323,6 +327,17 @@ export function PromptDetailPanel({
         >
           复制提示词
         </Button>
+        <Tooltip
+          title={
+            hasVariables(prompt.user_prompt)
+              ? '含变量：先填写变量再导出渲染后的 .md；弹窗内也可导出原始模板'
+              : '导出为 Markdown 文件（正文原文）'
+          }
+        >
+          <Button icon={<DownloadOutlined />} onClick={() => onExport(prompt)} data-testid="pm-detail-export">
+            {hasVariables(prompt.user_prompt) ? '填值后导出 .md' : '导出 .md'}
+          </Button>
+        </Tooltip>
         <Button
           icon={<HistoryOutlined />}
           onClick={() => versionsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
@@ -363,6 +378,7 @@ export default function PromptDetail({
   busy,
   onClose,
   onCopy,
+  onExport,
   onDelete,
   onEdit,
   onAiEdit,
@@ -382,6 +398,7 @@ export default function PromptDetail({
       busy={busy}
       isMobile={isMobile}
       onCopy={onCopy}
+      onExport={onExport}
       onDelete={onDelete}
       onEdit={onEdit}
       onAiEdit={onAiEdit}

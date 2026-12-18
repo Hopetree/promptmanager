@@ -2,7 +2,8 @@ import { App as AntdApp } from 'antd';
 import { useCallback, useState } from 'react';
 import { api, ApiError, describeError } from './api';
 import { writeClipboard } from './clipboard';
-import { hasVariables } from './pure';
+import { downloadMarkdownText } from './export-md';
+import { exportMarkdownFileName, hasVariables } from './pure';
 import type { Prompt } from './types';
 
 /**
@@ -11,36 +12,44 @@ import type { Prompt } from './types';
  */
 export { writeClipboard };
 
+export type PromptVarsAction = 'copy' | 'export';
+
+interface VarsTarget {
+  prompt: Prompt;
+  action: PromptVarsAction;
+}
+
 export interface PromptCopier {
   copyText: (text: string, label?: string) => Promise<boolean>;
   /** FR-165: copy raw template source locally (zero network) */
   copySource: (text: string, label?: string) => Promise<boolean>;
   copyPrompt: (prompt: Prompt) => Promise<void>;
-  copyRendered: (prompt: Prompt, values: Record<string, string>) => Promise<void>;
+  /**
+   * 导出 .md：
+   * - 无变量 → 直接下载 `user_prompt` 原文（零请求）；
+   * - 有变量 → 打开填值弹窗；确认后走 `/render` 下载渲染结果，弹窗内也可导出原始模板。
+   */
+  exportPrompt: (prompt: Prompt) => void;
+  /** 导出原始模板（保留 {{变量}}）为 .md（零请求） */
+  exportSource: (prompt: Prompt) => void;
+  /** 填值弹窗确认：按当前意图复制渲染结果或导出渲染后的 .md */
+  confirmVars: (prompt: Prompt, values: Record<string, string>) => Promise<void>;
   varsPrompt: Prompt | null;
+  varsIntent: PromptVarsAction | null;
   closeVars: () => void;
   busyId: number | null;
 }
 
 /**
- * 「一键复制」的共用逻辑（FR-41a / **FR-113 修正**）：
- * - **无变量条目** → 直接复制**调用方传进来的** `prompt.user_prompt`（数据本来就在手里），
- *   复制成功后调一次 `POST /api/prompts/:id/copy` **记账**（FR-115：只记一次 `copy`，不取正文）；
- * - **含变量条目** → 打开填值对话框，点「复制结果」时走 `POST /api/prompts/:id/render` → 复制服务端渲染结果
- *   （只渲染，不记录统计）。
+ * 「复制 / 导出」的共用逻辑：
+ * - 无变量：直接复制或导出已加载的 `prompt.user_prompt`（零请求、不写统计）；
+ * - 含变量：打开同一个填值弹窗，确认时走 `POST /api/prompts/:id/render`，再复制或下载渲染结果。
  *
- * ⚠️ **为什么不再 `GET /api/prompts/:id` 拿正文（FR-113 的根因）**：
- * 只拉取渲染结果，不写统计记录。
- * 旧实现为了拿正文而调它 ⇒ 用户一次「点开条目 + 复制结果」就产生 **两条**使用记录（实测 +2，用户报障）。
- * 现在改成**复用已加载的数据**：列表/详情返回的 `Prompt` 本来就带 `user_prompt`
- * （服务端列表查询是 `selectAll('p')`），所以正文不必再取一次 ⇒ **一次复制只记一次**。
- *
- * 两条路径**各自恰好记 1 条**：无变量 = `copy` 端点记 1 条；含变量 = `render` 记 1 条
- * （弹窗阶段只 `GET …/variables`，**不记账**）。这样既不会 +2（FR-113），也不会 +0（FR-115）。
+ * 导出文件内容就是提示词正文本身（不额外加标题/元信息），文件名由标题清洗得到。
  */
 export function usePromptCopy(onUnauthorized: () => void): PromptCopier {
   const { message } = AntdApp.useApp();
-  const [varsPrompt, setVarsPrompt] = useState<Prompt | null>(null);
+  const [varsTarget, setVarsTarget] = useState<VarsTarget | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
 
   const handleError = useCallback(
@@ -69,15 +78,28 @@ export function usePromptCopy(onUnauthorized: () => void): PromptCopier {
     [copyText],
   );
 
+  const downloadPrompt = useCallback(
+    (prompt: Prompt, text: string): boolean => {
+      if (text === '') {
+        message.warning('提示词正文为空，未导出');
+        return false;
+      }
+      const fileName = exportMarkdownFileName(prompt.title, prompt.id);
+      downloadMarkdownText(fileName, text);
+      message.success(`已导出 ${fileName}`);
+      return true;
+    },
+    [message],
+  );
+
   const copyPrompt = useCallback(
     async (prompt: Prompt): Promise<void> => {
       if (hasVariables(prompt.user_prompt)) {
-        setVarsPrompt(prompt);
+        setVarsTarget({ prompt, action: 'copy' });
         return;
       }
       setBusyId(prompt.id);
       try {
-        // 直接复制已加载的 user_prompt，不发额外记账请求。
         await copyText(prompt.user_prompt, '提示词');
       } catch (error) {
         handleError(error);
@@ -88,29 +110,55 @@ export function usePromptCopy(onUnauthorized: () => void): PromptCopier {
     [copyText, handleError],
   );
 
-  const copyRendered = useCallback(
+  const exportPrompt = useCallback(
+    (prompt: Prompt): void => {
+      if (hasVariables(prompt.user_prompt)) {
+        setVarsTarget({ prompt, action: 'export' });
+        return;
+      }
+      downloadPrompt(prompt, prompt.user_prompt);
+    },
+    [downloadPrompt],
+  );
+
+  const exportSource = useCallback(
+    (prompt: Prompt): void => {
+      downloadPrompt(prompt, prompt.user_prompt);
+    },
+    [downloadPrompt],
+  );
+
+  const confirmVars = useCallback(
     async (prompt: Prompt, values: Record<string, string>): Promise<void> => {
+      const action = varsTarget?.action ?? 'copy';
       setBusyId(prompt.id);
       try {
         const rendered = await api.render(prompt.id, values);
-        await copyText(rendered.user_prompt, '渲染结果');
-        setVarsPrompt(null);
+        if (action === 'export') {
+          if (downloadPrompt(prompt, rendered.user_prompt)) setVarsTarget(null);
+        } else {
+          await copyText(rendered.user_prompt, '渲染结果');
+          setVarsTarget(null);
+        }
       } catch (error) {
         handleError(error);
       } finally {
         setBusyId(null);
       }
     },
-    [copyText, handleError],
+    [copyText, downloadPrompt, handleError, varsTarget],
   );
 
   return {
     copyText,
     copySource,
     copyPrompt,
-    copyRendered,
-    varsPrompt,
-    closeVars: () => setVarsPrompt(null),
+    exportPrompt,
+    exportSource,
+    confirmVars,
+    varsPrompt: varsTarget?.prompt ?? null,
+    varsIntent: varsTarget?.action ?? null,
+    closeVars: () => setVarsTarget(null),
     busyId,
   };
 }

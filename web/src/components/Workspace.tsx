@@ -825,6 +825,7 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
             activeIndex={activeIndex}
             onActiveIndexChange={setActiveIndex}
             onCopy={(prompt) => void copier.copyPrompt(prompt)}
+            onExport={(prompt) => copier.exportPrompt(prompt)}
             onOpenDetail={(prompt) => void openDetail(prompt)}
             onEdit={(prompt) => void openEditor(prompt.id, 'list')}
             onEditDetail={(prompt) => void openEditor(prompt.id, 'detail')}
@@ -928,6 +929,7 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
         busy={copier.busyId !== null}
         onClose={() => setDetail(null)}
         onCopy={(prompt) => void copier.copyPrompt(prompt)}
+        onExport={(prompt) => copier.exportPrompt(prompt)}
         onDelete={(prompt) => {
           setDetail(null);
           void removePrompt(prompt);
@@ -961,9 +963,15 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
           <LazyVarsDialog
             prompt={copier.varsPrompt}
             busy={copier.busyId !== null}
+            mode={copier.varsIntent ?? 'copy'}
             onCancel={copier.closeVars}
-            onConfirm={(prompt, values) => void copier.copyRendered(prompt, values)}
+            onConfirm={(prompt, values) => void copier.confirmVars(prompt, values)}
             onRememberChange={(prompt, remember) => void setRememberVariables(prompt, remember)}
+            onExportSource={() => {
+              const target = copier.varsPrompt;
+              if (target !== null) copier.exportSource(target);
+              copier.closeVars();
+            }}
           />
         </Suspense>
       )}

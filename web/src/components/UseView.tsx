@@ -1,6 +1,7 @@
 import {
   CopyOutlined,
   DeleteOutlined,
+  DownloadOutlined,
   RobotOutlined,
   EditOutlined,
   FolderOpenOutlined,
@@ -109,6 +110,8 @@ interface UseViewProps {
   activeIndex: number;
   onActiveIndexChange: (index: number) => void;
   onCopy: (prompt: Prompt) => void;
+  /** 导出 .md（含变量时由外层弹填值窗口） */
+  onExport: (prompt: Prompt) => void;
   onOpenDetail: (prompt: Prompt) => void;
   /** 编辑（打开编辑器）——表格行内的轻量管理入口（来源 = 列表） */
   onEdit: (prompt: Prompt) => void;
@@ -161,6 +164,7 @@ export default function UseView({
   activeIndex,
   onActiveIndexChange,
   onCopy,
+  onExport,
   onOpenDetail,
   onEdit,
   onEditDetail,
@@ -219,7 +223,7 @@ export default function UseView({
   const copyLabel = (prompt: Prompt): string => (varCount(prompt) > 0 ? '填值后复制' : '复制');
 
   const copyButton = (prompt: Prompt, size: 'small' | 'middle' = 'small') => (
-    <Tooltip title={varCount(prompt) > 0 ? '这条含变量，会先让你填值再复制' : '复制正文（计入使用记录）'}>
+    <Tooltip title={varCount(prompt) > 0 ? '这条含变量，会先让你填值再复制' : '复制正文（不含元信息）'}>
       <Button
         type={varCount(prompt) > 0 ? 'default' : 'primary'}
         size={size}
@@ -234,6 +238,28 @@ export default function UseView({
       >
         {copyLabel(prompt)}
       </Button>
+    </Tooltip>
+  );
+
+  const exportButton = (prompt: Prompt) => (
+    <Tooltip
+      title={
+        varCount(prompt) > 0
+          ? '导出 Markdown：先填写变量再导出渲染结果（弹窗内也可导出原始模板）'
+          : '导出为 Markdown 文件（正文原文）'
+      }
+    >
+      <Button
+        type="text"
+        size="small"
+        icon={<DownloadOutlined />}
+        aria-label={varCount(prompt) > 0 ? '填值后导出 .md' : '导出 .md'}
+        data-testid={`pm-export-${String(prompt.id)}`}
+        onClick={(event) => {
+          event.stopPropagation();
+          onExport(prompt);
+        }}
+      />
     </Tooltip>
   );
 
@@ -332,6 +358,7 @@ export default function UseView({
                   }}
                 />
               </Tooltip>
+              {exportButton(prompt)}
               {copyButton(prompt)}
             </Space>
           </span>
@@ -401,11 +428,12 @@ export default function UseView({
     {
       title: '操作',
       key: 'actions',
-      width: 226,
+      width: 256,
       render: (_v, prompt) => (
         <Space size={2}>
           <FavoriteStar prompt={prompt} testid={`pm-fav-table-${String(prompt.id)}`} onToggle={onToggleFavorite} />
           {copyButton(prompt)}
+          {exportButton(prompt)}
           <Tooltip title="AI 修改这条提示词">
             <Button
               type="text"
@@ -583,6 +611,7 @@ export default function UseView({
           onSelect={onSelect}
           busy={busyId !== null}
           onCopy={onCopy}
+          onExport={onExport}
           onDelete={onDelete}
           onEdit={onEdit}
           onEditDetail={onEditDetail}

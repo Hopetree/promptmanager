@@ -1,4 +1,4 @@
-import { CopyOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { CopyOutlined, DownloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { Alert, Button, Checkbox, Flex, Form, Input, Modal, Space, Spin, Tag, Typography, theme } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, describeError } from '../api';
@@ -24,10 +24,22 @@ interface VarsDialogProps {
   onConfirm: (prompt: Prompt, values: Record<string, string>) => void;
   /** 取消/勾选「记住变量值」⇒ 调用方 PUT 服务端字段并同步本地视图 */
   onRememberChange?: (prompt: Prompt, remember: boolean) => void;
+  /** copy = 填值后复制；export = 填值后下载 .md */
+  mode?: 'copy' | 'export';
+  /** export 模式：跳过填值，直接导出保留 {{变量}} 的原始模板 */
+  onExportSource?: () => void;
 }
 
 /** 填变量对话框：变量值支持多行代码片段、默认值、CRLF 归一（由统一语法实现）。 */
-export default function VarsDialog({ prompt, busy, onCancel, onConfirm, onRememberChange }: VarsDialogProps) {
+export default function VarsDialog({
+  prompt,
+  busy,
+  onCancel,
+  onConfirm,
+  onRememberChange,
+  mode = 'copy',
+  onExportSource,
+}: VarsDialogProps) {
   const { token } = theme.useToken();
   const [form] = Form.useForm<Record<string, string>>();
   const [variables, setVariables] = useState<string[] | null>(null);
@@ -103,7 +115,7 @@ export default function VarsDialog({ prompt, busy, onCancel, onConfirm, onRememb
       open
       onCancel={onCancel}
       width={760}
-      title={varsDialogTitle(remember)}
+      title={varsDialogTitle(remember, mode)}
       styles={{ body: { paddingTop: 8, minHeight: 360, maxHeight: 'calc(100vh - 240px)', overflowY: 'auto' } }}
       footer={
         <Flex justify="space-between" align="center" gap={8}>
@@ -112,8 +124,12 @@ export default function VarsDialog({ prompt, busy, onCancel, onConfirm, onRememb
           >
             <span data-testid="pm-vars-missing">
               {missing.length === 0
-                ? '未填 0 个 · 已填全，可直接复制'
-                : `未填 ${String(missing.length)} 个（预览与复制结果里保留原样占位符）`}
+                ? mode === 'export'
+                  ? '未填 0 个 · 已填全，可直接导出'
+                  : '未填 0 个 · 已填全，可直接复制'
+                : mode === 'export'
+                  ? `未填 ${String(missing.length)} 个（预览与导出文件里保留原样占位符）`
+                  : `未填 ${String(missing.length)} 个（预览与复制结果里保留原样占位符）`}
             </span>
           </Typography.Text>
           <Space>
@@ -121,8 +137,14 @@ export default function VarsDialog({ prompt, busy, onCancel, onConfirm, onRememb
               清空
             </Button>
             <Button onClick={onCancel}>取消</Button>
-            <Button type="primary" icon={<CopyOutlined />} loading={busy} onClick={confirm} data-testid="pm-vars-confirm">
-              复制结果
+            <Button
+              type="primary"
+              icon={mode === 'export' ? <DownloadOutlined /> : <CopyOutlined />}
+              loading={busy}
+              onClick={confirm}
+              data-testid="pm-vars-confirm"
+            >
+              {mode === 'export' ? '导出 .md' : '复制结果'}
             </Button>
           </Space>
         </Flex>
@@ -133,14 +155,28 @@ export default function VarsDialog({ prompt, busy, onCancel, onConfirm, onRememb
           {prompt.title === '' ? '(无标题)' : prompt.title} · <span className="pm-mono">#{String(prompt.id)}</span>
         </Typography.Text>
 
-        <Checkbox
-          checked={remember}
-          disabled={variables === null}
-          onChange={(event) => toggleRemember(event.target.checked)}
-          data-testid="pm-vars-remember"
-        >
-          记住这些变量值（下次自动填充）
-        </Checkbox>
+        <Flex align="center" justify="space-between" gap={8} wrap>
+          <Checkbox
+            checked={remember}
+            disabled={variables === null}
+            onChange={(event) => toggleRemember(event.target.checked)}
+            data-testid="pm-vars-remember"
+          >
+            记住这些变量值（下次自动填充）
+          </Checkbox>
+          {mode === 'export' && onExportSource !== undefined && (
+            <Button
+              type="link"
+              size="small"
+              icon={<DownloadOutlined />}
+              onClick={onExportSource}
+              data-testid="pm-vars-export-source"
+              style={{ padding: 0, height: 'auto' }}
+            >
+              导出原始模板（保留变量）
+            </Button>
+          )}
+        </Flex>
 
         {error !== null && <Alert type="error" showIcon message={error} />}
 

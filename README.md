@@ -1,4 +1,4 @@
-# PromptManager 2.1
+# PromptManager 2.2
 
 **轻量、自托管、数据自持的 Prompt 管理器。** Go 单二进制 + SQLite + React/antd 前端，一个进程、一个端口、一个数据库文件；内置完整 MCP 工具面与基于大模型的对话式管理。
 
@@ -16,13 +16,13 @@
 ```bash
 docker compose up -d --build
 # 或者直接：
-docker build -t promptmanager:2.1.0 .
-docker run -d --name promptmanager -p 8767:8767 -v "$PWD/data:/data" promptmanager:2.1.0
+docker build -t promptmanager:2.2.0 .
+docker run -d --name promptmanager -p 8767:8767 -v "$PWD/data:/data" promptmanager:2.2.0
 
 # 首次设置管理员口令（从 stdin 读取，不进入环境变量、不进镜像）
 printf '%s\n' '你的强口令' | docker exec -i promptmanager /app/promptmanager user set-password --username admin
 
-curl -s http://127.0.0.1:8767/healthz   # {"status":"ok","version":"2.1.0"}
+curl -s http://127.0.0.1:8767/healthz   # {"status":"ok","version":"2.2.0"}
 ```
 
 > 容器内以 nonroot（uid 65532）运行；使用宿主目录挂载时请确保目录属主可写：`sudo chown -R 65532:65532 ./data`。
@@ -49,6 +49,7 @@ DATA_DIR=./data PORT=8767 ./dist/promptmanager serve
 - 提示词编辑、Markdown 预览（主题化排版与代码高亮）、模板变量 `{{变量名}}` / 默认值 `{{变量名 | default(默认值)}}`（引号内支持字面 `\n`）与多行变量值渲染复制（Windows CRLF 自动归一为 LF）
 - 每个提示词可设置「记住变量值」开关（默认记住；关闭时删除本地 `localStorage` 记忆并停止自动填充）；填值弹窗支持一键清空
 - 「复制源码」入口（详情正文工具行 / 编辑器字段旁）：零请求复制模板原文，保留 `{{变量}}`
+- **导出 .md 文件**：详情 / 分栏 / 表格 / 卡片均提供导出按钮。无变量直接下载 `user_prompt` 原文；含变量先打开填值弹窗，确认后渲染并下载 `.md`，弹窗内也可「导出原始模板（保留变量）」。文件内容即提示词正文，文件名由标题清洗生成
 - 只有内容字段（标题 / 用户提示词 / 备注）真的变化才生成新版本并更新 `updated_at`；收藏、移动、标签、变量记忆开关、拖拽排序不产生新版本
 - 保存时填写版本修改备注（最多 30 字，随版本保存，在版本表格 / 对比 / 详情中展示；仅内容变化生成新版本时必填）
 - 版本历史（最多保留最近 10 版）、版本差异与一键回滚（内容与当前一致时回滚不产生新版本）

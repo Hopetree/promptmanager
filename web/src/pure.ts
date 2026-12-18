@@ -233,6 +233,20 @@ export function formatListDateTime(iso: string | null): string {
   }).format(date);
 }
 
+
+/** 导出 Markdown 文件名：去掉非法路径字符 / 控制字符 / 尾部点与 .md 重复后缀，限制长度。 */
+export function exportMarkdownFileName(title: string, id: number): string {
+  let cleaned = title
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[.\s]+/, '')
+    .trim();
+  cleaned = cleaned.replace(/\.md$/i, '').replace(/[.\s]+$/g, '').slice(0, 80).replace(/[.\s]+$/g, '');
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(cleaned)) cleaned = `_${cleaned}`;
+  const base = cleaned === '' ? `提示词-${String(id)}` : cleaned;
+  return `${base}.md`;
+}
+
 /* ============================================================
    变量语法（与 Go internal/app/variables.go / 原 src/variable-syntax.ts 同一规则）
    ============================================================ */
@@ -404,7 +418,10 @@ export function removeRememberedVars(promptId: number, storage?: StorageLike): v
   }
 }
 
-export function varsDialogTitle(remember: boolean): string {
+export function varsDialogTitle(remember: boolean, action: 'copy' | 'export' = 'copy'): string {
+  if (action === 'export') {
+    return remember ? '请填写变量值并导出（自动记忆）' : '请填写变量值并导出';
+  }
   return remember ? '请填写变量值（自动记忆）' : '请填写变量值';
 }
 
