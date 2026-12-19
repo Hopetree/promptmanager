@@ -634,7 +634,11 @@ export function ModelPanel({ onUnauthorized, onOpenAI }: ModelPanelProps) {
           <Form.Item label="模型名" name="model" rules={[{ required: true, message: '请填写模型名' }]}>
             <Input placeholder="例如 deepseek-chat / qwen-plus / gpt-4o-mini / qwen2.5:7b" />
           </Form.Item>
-          <Form.Item label="Temperature" name="temperature" extra="建议 0.1 - 0.4，数值越高回答越发散。">
+          <Form.Item
+            label="Temperature"
+            name="temperature"
+            extra="通用对话 / 提示词生成常用 0.5–0.8（0.7 较均衡），数值越高越发散；工具调用、结构化输出需要更稳定时建议调低（如 0.2–0.4）。"
+          >
             <InputNumber min={0} max={2} step={0.1} style={{ width: 180 }} />
           </Form.Item>
           <Space wrap>
