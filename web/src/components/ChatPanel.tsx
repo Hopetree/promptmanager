@@ -15,7 +15,6 @@ import {
   App as AntdApp,
   Button,
   Card,
-  Empty,
   Flex,
   Input,
   Popconfirm,
@@ -167,7 +166,7 @@ export default function ChatPanel({
   onDataChanged,
   promptId,
   promptTitle,
-  height = 560,
+  height,
 }: ChatPanelProps) {
   const { message } = AntdApp.useApp();
   const keyRef = useRef(0);
@@ -461,37 +460,57 @@ export default function ChatPanel({
     }
   };
 
-  const titleOf = (id: string): string => conversations.find((item) => item.id === id)?.title ?? id;
   const suggestions =
     promptId === undefined
       ? ['帮我创建一个代码审查提示词，包含 language 和 code 两个变量', '列出我最近更新过的提示词']
       : ['优化这条提示词的表达，使它更清晰', '把角色、规则和输出格式补全到用户提示词', '精简用户提示词但保留关键要求', '给这条提示词添加合适的标签'];
 
+  const fillHeight = height === undefined;
+
   return (
-    <Flex vertical gap={12} style={{ width: '100%', minWidth: 0, maxWidth: '100%' }}>
+    <Flex
+      vertical
+      gap={8}
+      style={{
+        width: '100%',
+        minWidth: 0,
+        maxWidth: '100%',
+        minHeight: 0,
+        ...(fillHeight ? { flex: '1 1 auto' } : {}),
+      }}
+    >
       {promptId !== undefined && (
-        <Alert
-          type="info"
-          showIcon
-          icon={<RobotOutlined />}
-          message={
-            <Space size={6} wrap>
-              <span>正在针对提示词</span>
-              <Tag color="blue">#{promptId}</Tag>
-              <Typography.Text strong>{promptTitle === undefined || promptTitle === '' ? '(无标题)' : promptTitle}</Typography.Text>
-              <span>对话</span>
-            </Space>
-          }
-          description="对话只绑定并列出这条提示词的历史；AI 会先读取最新内容，再按你的要求修改，其它内容保持不变。"
-        />
+        <div
+          title="对话只绑定并列出这条提示词的历史；AI 会先读取最新内容，再按你的要求修改，其它内容保持不变。"
+          style={{ flexShrink: 0 }}
+        >
+          <Alert
+            type="info"
+            showIcon
+            icon={<RobotOutlined />}
+            style={{ padding: '5px 10px' }}
+            message={
+              <Space size={6} wrap style={{ fontSize: 12 }}>
+                <span>针对提示词</span>
+                <Tag color="blue" style={{ marginInlineEnd: 0 }}>
+                  #{promptId}
+                </Tag>
+                <Typography.Text strong style={{ fontSize: 12 }}>
+                  {promptTitle === undefined || promptTitle === '' ? '(无标题)' : promptTitle}
+                </Typography.Text>
+                <span>修改对话</span>
+              </Space>
+            }
+          />
+        </div>
       )}
 
       {configOk === false && (
         <Alert
           type="warning"
           showIcon
-          message="尚未配置大模型"
-          description="请先到「管理 → 模型配置」填写 Base URL、API Key 与模型名，然后即可通过对话创建、更新和管理提示词。"
+          style={{ flexShrink: 0, padding: '5px 10px' }}
+          message="尚未配置大模型：请先到「管理 → 模型配置」填写 Base URL、API Key 与模型名。"
           action={
             onOpenModelConfig === undefined ? undefined : (
               <Button size="small" icon={<SettingOutlined />} onClick={onOpenModelConfig}>
@@ -502,9 +521,10 @@ export default function ChatPanel({
         />
       )}
 
-      <Flex gap={8} wrap align="center">
+      <Flex gap={6} wrap={false} align="center" style={{ flexShrink: 0 }}>
         <Select
-          style={{ minWidth: 220, flex: '1 1 220px' }}
+          size="small"
+          style={{ minWidth: 120, flex: '1 1 140px' }}
           value={currentId ?? ''}
           placeholder={promptId === undefined ? '选择历史会话' : '选择这条提示词的会话'}
           disabled={streaming}
@@ -517,7 +537,7 @@ export default function ChatPanel({
             else void loadConversation(value);
           }}
         />
-        <Button icon={<PlusOutlined />} onClick={startNew} disabled={streaming || currentId === null}>
+        <Button size="small" icon={<PlusOutlined />} onClick={startNew} disabled={streaming || currentId === null}>
           新对话
         </Button>
         <Popconfirm
@@ -526,13 +546,10 @@ export default function ChatPanel({
           onConfirm={() => void removeCurrent()}
           disabled={currentId === null || streaming}
         >
-          <Button icon={<DeleteOutlined />} danger disabled={currentId === null || streaming}>
-            删除会话
+          <Button size="small" icon={<DeleteOutlined />} danger disabled={currentId === null || streaming}>
+            删除
           </Button>
         </Popconfirm>
-        <Typography.Text type="secondary" style={{ fontSize: 12 }} ellipsis>
-          {currentId === null ? '' : titleOf(currentId)}
-        </Typography.Text>
       </Flex>
 
       <Card
@@ -550,7 +567,7 @@ export default function ChatPanel({
           },
         }}
         style={{
-          height,
+          ...(fillHeight ? { flex: '1 1 auto' } : { height }),
           minHeight: 0,
           maxWidth: '100%',
           minWidth: 0,
@@ -571,23 +588,17 @@ export default function ChatPanel({
               </Space>
             </Flex>
           ) : items.length === 0 ? (
-            <Flex vertical align="center" justify="center" gap={12} style={{ height: '100%', padding: 12 }}>
-              <Empty
-                image={<RobotOutlined style={{ fontSize: 40, opacity: 0.6 }} />}
-                description={
-                  <Space direction="vertical" size={4}>
-                    <Typography.Text>
-                      {promptId === undefined ? '用自然语言管理提示词' : '直接描述你想怎么修改这条提示词'}
-                    </Typography.Text>
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      {promptId === undefined
-                        ? '例如：「帮我新建一个代码审查提示词，包含语言和代码两个变量」'
-                        : '无需说明是哪一条：当前对话已绑定到这条提示词，直接说修改要求即可。'}
-                    </Typography.Text>
-                  </Space>
-                }
-              />
-              <Flex gap={8} wrap justify="center">
+            <Flex vertical align="center" gap={8} style={{ padding: '10px 8px' }}>
+              <RobotOutlined style={{ fontSize: 28, opacity: 0.6 }} />
+              <Typography.Text strong style={{ fontSize: 13 }}>
+                {promptId === undefined ? '用自然语言管理提示词' : '直接描述你想怎么修改这条提示词'}
+              </Typography.Text>
+              <Typography.Text type="secondary" style={{ fontSize: 12, textAlign: 'center' }}>
+                {promptId === undefined
+                  ? '例如：「帮我新建一个代码审查提示词，包含语言和代码两个变量」'
+                  : '无需说明是哪一条：当前对话已绑定到这条提示词，直接说修改要求即可。'}
+              </Typography.Text>
+              <Flex gap={6} wrap justify="center">
                 {suggestions.map((text) => (
                   <Button key={text} size="small" onClick={() => setInput(text)}>
                     {text}
@@ -815,7 +826,7 @@ export default function ChatPanel({
                   ? '描述你想对提示词/文件夹/标签做什么…（Enter 发送，Shift+Enter 换行）'
                   : '直接说想怎么改这条提示词…（Enter 发送，Shift+Enter 换行）'
               }
-              autoSize={{ minRows: 1, maxRows: 5 }}
+              autoSize={{ minRows: 3, maxRows: 10 }}
               disabled={streaming}
               onPressEnter={(event) => {
                 if (!event.shiftKey) {

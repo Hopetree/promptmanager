@@ -123,9 +123,16 @@ export default function AdminView({ themeMode, onCycleTheme, onSignedOut, onBack
     themeMode === 'light' ? <SunOutlined /> : themeMode === 'dark' ? <MoonOutlined /> : <DesktopOutlined />;
 
   const meta = SECTION_META[section];
+  const isAiSection = section === 'ai';
 
   return (
-    <Layout style={{ minHeight: '100vh' }}>
+    <Layout
+      style={
+        isAiSection
+          ? { height: '100dvh', minHeight: '100dvh', overflow: 'hidden' }
+          : { minHeight: '100vh' }
+      }
+    >
       <Layout.Header
         className="pm-shell-header"
         style={{
@@ -137,6 +144,7 @@ export default function AdminView({ themeMode, onCycleTheme, onSignedOut, onBack
           position: 'sticky',
           top: 0,
           zIndex: 20,
+          flex: '0 0 auto',
         }}
       >
         <Flex align="center" justify="space-between" gap={8} style={{ width: '100%', lineHeight: 1.4 }}>
@@ -167,7 +175,12 @@ export default function AdminView({ themeMode, onCycleTheme, onSignedOut, onBack
         </Flex>
       </Layout.Header>
 
-      <Layout style={{ background: 'transparent' }}>
+      <Layout
+        style={{
+          background: 'transparent',
+          ...(isAiSection ? { flex: '1 1 auto', minHeight: 0, overflow: 'hidden' } : {}),
+        }}
+      >
         {!isMobile && (
           <Layout.Sider
             width={224}
@@ -178,14 +191,31 @@ export default function AdminView({ themeMode, onCycleTheme, onSignedOut, onBack
               position: 'sticky',
               top: 64,
               height: 'calc(100vh - 64px)',
+              flex: '0 0 auto',
             }}
           >
             {menu}
           </Layout.Sider>
         )}
-        <Layout.Content style={{ padding: isMobile ? 12 : 24, minWidth: 0 }}>
-          <Flex vertical gap={16} style={{ maxWidth: 1360, margin: '0 auto' }}>
-            <Flex vertical gap={2}>
+        <Layout.Content
+          style={{
+            padding: isMobile ? 12 : 24,
+            minWidth: 0,
+            ...(isAiSection
+              ? { display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden' }
+              : {}),
+          }}
+        >
+          <Flex
+            vertical
+            gap={16}
+            style={{
+              maxWidth: 1360,
+              margin: '0 auto',
+              ...(isAiSection ? { width: '100%', flex: '1 1 auto', minHeight: 0 } : {}),
+            }}
+          >
+            <Flex vertical gap={2} style={{ flexShrink: 0 }}>
               <Typography.Title level={4} style={{ margin: 0 }}>
                 {meta.title}
               </Typography.Title>
@@ -199,7 +229,6 @@ export default function AdminView({ themeMode, onCycleTheme, onSignedOut, onBack
               <ChatPanel
                 onUnauthorized={handleUnauthorized}
                 onOpenModelConfig={() => navigate('model')}
-                height="calc(100vh - 260px)"
               />
             )}
             {section === 'conversations' && <ConversationManagementPanel onUnauthorized={handleUnauthorized} />}

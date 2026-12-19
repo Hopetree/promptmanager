@@ -940,7 +940,16 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
             : `AI 修改 · ${aiPrompt.title === '' ? '(无标题)' : aiPrompt.title}`
         }
         destroyOnHidden
-        styles={{ body: { padding: 12 } }}
+        styles={{
+          body: {
+            padding: 12,
+            display: 'flex',
+            flexDirection: 'column',
+            flex: '1 1 auto',
+            minHeight: 0,
+            overflow: 'hidden',
+          },
+        }}
       >
         {aiOpen && (
           <Suspense fallback={<LazyFallback label="正在加载 AI 助手…" />}>
@@ -955,7 +964,6 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
               {...(aiPrompt === null
                 ? {}
                 : { promptId: aiPrompt.id, promptTitle: aiPrompt.title })}
-              height={isMobile ? 'calc(100vh - 220px)' : 580}
             />
           </Suspense>
         )}
