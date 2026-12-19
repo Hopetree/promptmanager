@@ -144,6 +144,10 @@ npm run build:server   # 生成 dist/promptmanager
 - 容器构建：`Dockerfile`；部署模板与说明见 `deploy/`
 - 开发与维护约定：`AGENTS.md`
 
+## 版本与 tag 管理
+
+版本号、git tag 与发版流程的唯一标准来源是 [`VERSIONING.md`](VERSIONING.md)。正式版 tag 为 `vX.Y.Z`，预发布仅允许 `vX.Y.Z-beta.N`；发版前必须按该文件同步全部版本号声明位置（`package.json`、`package-lock.json`、`internal/app/util.go`、`README.md`、`deploy/README.md`、`docker-compose.yml`、`CHANGELOG.md`），并完成检查、提交、附注 tag 与推送流程；历史 tag 不重写。
+
 ## 许可
 
 MIT

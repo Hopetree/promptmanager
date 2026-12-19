@@ -44,3 +44,7 @@ DATA_DIR=$(mktemp -d) PORT=8766 ./dist/promptmanager serve
 - 不要记录/返回 API Key、Token 或口令明文（令牌 reveal 与用户主动复制除外）；密钥只从 env `TOKEN_ENC_KEY` 或 `<DATA_DIR>/token-enc.key` 读取。
 - 不要破坏已有 SQLite 兼容性；新增表/列使用新编号迁移并保证幂等。
 - 生成的 `internal/webdist/files/*` 不入库（保留 `.keep` 占位）；发布前执行 `npm run build:web`。
+
+## 版本与 tag 管理
+
+本项目版本号、git tag 与发版流程的唯一标准来源是 [`VERSIONING.md`](VERSIONING.md)。执行版本判定、发版、打 tag 前必须先读取该文件并按其执行，不再重复向用户索要规则；正式版 tag 为 `vX.Y.Z`，预发布仅允许 `vX.Y.Z-beta.N`，所有版本号声明位置必须与 tag 同步，历史 tag 不重写。
