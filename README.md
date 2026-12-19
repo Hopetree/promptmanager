@@ -3,7 +3,7 @@
 **轻量、自托管、数据自持的 Prompt 管理器。** Go 单二进制 + SQLite + React/antd 前端，一个进程、一个端口、一个数据库文件；内置完整 MCP 工具面与基于大模型的对话式管理。
 
 - **部署零依赖**：Docker 最终镜像为 distroless 静态镜像，容器里只有一个 Go 进程（无 Node、无 shell）。
-- **数据兼容**：沿用 SQLite（WAL、FTS5 trigram），启动时自动执行内嵌迁移到 v18 并校验已应用迁移的 checksum；原 1.x 的 `pm.db`、账号口令、API Token、同步配置、提示词/版本/变量记忆设置/自定义排序可直接继续使用。数据库与 WAL/SHM 文件权限自动收紧为 0600。
+- **数据兼容**：沿用 SQLite（WAL、FTS5 trigram），启动时自动执行内嵌迁移到 v19 并校验已应用迁移的 checksum；原 1.x 的 `pm.db`、账号口令、API Token、同步配置、提示词/版本/变量记忆设置/自定义排序可直接继续使用。数据库与 WAL/SHM 文件权限自动收紧为 0600。
 - **前端**：React 19 + antd 6 + Vite，构建产物内嵌进 Go 二进制。
 - **字段语义**：`user_prompt` 是唯一复制给 Agent 执行的完整自包含内容，也是变量提取/渲染的唯一来源；优化要求只以定向对话中用户当次说的内容为准。旧版 `system_prompt` 已彻底弃用（仅保留数据库旧列兼容，不展示、不进 API/工具、不参与复制/渲染）。
 - **不记录使用统计**：没有取用次数/通道统计/最近使用时间；查看、渲染、复制、MCP 调用均不写统计记录。
@@ -16,13 +16,13 @@
 ```bash
 docker compose up -d --build
 # 或者直接：
-docker build -t promptmanager:2.2.2 .
-docker run -d --name promptmanager -p 8767:8767 -v "$PWD/data:/data" promptmanager:2.2.2
+docker build -t promptmanager:2.2.3 .
+docker run -d --name promptmanager -p 8767:8767 -v "$PWD/data:/data" promptmanager:2.2.3
 
 # 首次设置管理员口令（从 stdin 读取，不进入环境变量、不进镜像）
 printf '%s\n' '你的强口令' | docker exec -i promptmanager /app/promptmanager user set-password --username admin
 
-curl -s http://127.0.0.1:8767/healthz   # {"status":"ok","version":"2.2.2"}
+curl -s http://127.0.0.1:8767/healthz   # {"status":"ok","version":"2.2.3"}
 ```
 
 > 容器内以 nonroot（uid 65532）运行；使用宿主目录挂载时请确保目录属主可写：`sudo chown -R 65532:65532 ./data`。
@@ -88,6 +88,7 @@ DATA_DIR=./data PORT=8767 ./dist/promptmanager serve
 - 工具调用步骤默认折叠，点击卡片查看调用参数与执行结果；长参数/长文本自动换行且卡片内部滚动；破坏性操作（删除、回滚等）刷新后仍保留确认卡片；多个待确认操作全部处理完才继续模型回合；AI 修改后主工作区自动刷新。
 - API Key 使用 AES-256-GCM 加密存储（与 API Token / GitHub Token 共用 `<DATA_DIR>/token-enc.key`），接口只返回“已设置 + 尾 4 位”。
 - 会话与消息保存在 SQLite；AI 助手系统提示词与保留策略可在管理后台调整。
+- 内置 AI 助手默认系统提示词、定向对话附加规则与工具描述均包含变量语法说明（`{{变量名}}`、`{{变量名 | default(默认值)}}`、`\|` 转义竖线、引号内 `\n` 换行、只支持 `default` 过滤器、未知过滤器按字面保留）；迁移 019 会自动更新仍为旧默认文案的 AI 配置，不覆盖管理员自定义内容。
 
 ## 环境变量
 
@@ -122,7 +123,7 @@ promptmanager version
 ## 从 1.x 升级
 
 1. 备份 `DATA_DIR/pm.db`（建议连同 `-wal` / `-shm` 或先导出 JSON）。
-2. 停旧服务，使用新 Go 镜像/二进制指向同一 `DATA_DIR` 启动；启动时自动迁移到 schema v18：兼容 Node 1.8/1.9 线的 008–010（变量记忆列、FTS WHEN 触发器、schema_migrations.checksum），v2 新迁移固定为 011–018；旧 v2.0.0 曾使用的 008–015 旧编号会被自动识别并重映射到 011–018（不需要手工改库）。
+2. 停旧服务，使用新 Go 镜像/二进制指向同一 `DATA_DIR` 启动；启动时自动迁移到 schema v19：兼容 Node 1.8/1.9 线的 008–010（变量记忆列、FTS WHEN 触发器、schema_migrations.checksum），v2 新迁移固定为 011–019；旧 v2.0.0 曾使用的 008–015 旧编号会被自动识别并重映射到 011–018（不需要手工改库）。
 3. 原有管理员用户名口令、会话、API Token（含 `token_enc` 密文）、文件夹/标签/提示词/版本、同步配置保持不变；`system_prompt` 旧列仅兼容保留、不再使用并在下次更新时清空。
 4. 旧 `node bin/pm.mjs ...` 命令替换为 `promptmanager ...`；旧 Node 服务不再需要。
 

@@ -298,7 +298,7 @@ func (a *App) tools() []Tool {
 		},
 		{
 			Name: "prompt_get", Title: "获取提示词详情", Group: "提示词", Scope: "read",
-			Description: "按 id 取提示词完整内容（用户提示词、备注、标签、变量列表）。",
+			Description: "按 id 取提示词完整内容（用户提示词、备注、标签）。同时返回 variables（变量名列表）与 defaults（变量默认值表：变量名→字面默认值，来自 {{变量名 | default(默认值)}}；没有默认值的变量不在表中）。",
 			InputSchema: schemaObj(map[string]any{"id": propInt("prompt id")}, "id"),
 			Handler: func(p Principal, args map[string]any) (any, error) {
 				id, _, err := argInt(args, "id")
@@ -318,10 +318,10 @@ func (a *App) tools() []Tool {
 		},
 		{
 			Name: "prompt_render", Title: "渲染提示词", Group: "提示词", Scope: "read",
-			Description: "用给定变量值渲染 user_prompt（唯一复制执行内容）中的 {{变量}} 得到成品文本；未提供的变量原样保留并列入 missing。",
+			Description: "用给定变量值渲染 user_prompt（唯一复制执行内容）。变量支持 {{变量名}} 与 {{变量名 | default(默认值)}}（只支持 default 过滤器，竖线可转义为 \\|，default() 是空串；默认值为字面文本，两端成对引号会剥掉并保留引号内空白，同时把字面 \\n 转为真实换行；不认识的过滤器写法按字面输出）。显式提供的字符串值（包括空串）优先；未提供或非字符串时有默认值则用默认值，否则原样保留并列入 missing。",
 			InputSchema: schemaObj(map[string]any{
 				"id":     propInt("prompt id"),
-				"values": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "变量名到字符串值的映射"},
+				"values": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "变量名到字符串值的映射；省略或非字符串的变量若有 default(默认值) 则用默认值，显式空串算已提供"},
 			}, "id"),
 			Handler: func(p Principal, args map[string]any) (any, error) {
 				id, _, err := argInt(args, "id")
@@ -388,10 +388,10 @@ func (a *App) tools() []Tool {
 		},
 		{
 			Name: "prompt_create", Title: "新建提示词", Group: "提示词", Scope: "write",
-			Description: "新建提示词，自动生成首版。user_prompt 是唯一会被复制给 agent 执行的完整提示词，必须自包含（角色、任务、约束、输出格式、变量占位都在其中）；change_note 用一句话说明本版用途（不超过 30 字）。",
+			Description: "新建提示词，自动生成首版。user_prompt 是唯一会被复制给 agent 执行的完整提示词，必须自包含（角色、任务、约束、输出格式、变量占位都在其中）；变量占位支持 {{变量名}} 与 {{变量名 | default(默认值)}}（只支持 default 过滤器；用户未要求默认值时不要擅自添加）；change_note 用一句话说明本版用途（不超过 30 字）。",
 			InputSchema: schemaObj(map[string]any{
 				"title":              propString("标题"),
-				"user_prompt":        propString("核心内容：完整、自包含、会被复制给 agent 执行的提示词（含角色/任务/约束/输出格式/变量占位）"),
+				"user_prompt":        propString("核心内容：完整、自包含、会被复制给 agent 执行的提示词（含角色/任务/约束/输出格式/变量占位；变量可写 {{变量名}} 或 {{变量名 | default(默认值)}}）"),
 				"notes":              propString("备注/使用说明"),
 				"change_note":        propString("版本修改备注：简短说明本次创建/修改主要做了什么（不超过 30 字，随版本保存）"),
 				"folder_id":          propNullable([]string{"integer", "null"}, "文件夹 id 或 null"),
@@ -409,10 +409,10 @@ func (a *App) tools() []Tool {
 		},
 		{
 			Name: "prompt_update", Title: "更新提示词", Group: "提示词", Scope: "write",
-			Description: "按字段更新提示词（只提交需要改的字段），只有内容字段（title / user_prompt / notes）真的变化时才生成新版本。user_prompt 是唯一复制给 agent 执行的完整提示词，修改后仍须自包含；change_note 用一句简短的话说明本次改了什么（不超过 30 字，随版本保存）。",
+			Description: "按字段更新提示词（只提交需要改的字段），只有内容字段（title / user_prompt / notes）真的变化时才生成新版本。user_prompt 是唯一复制给 agent 执行的完整提示词，修改后仍须自包含；必须保留原有合法变量与 {{变量名 | default(默认值)}} 默认值语法（除非用户明确要求修改/移除，不要改成其它过滤器或展开默认值）；change_note 用一句简短的话说明本次改了什么（不超过 30 字，随版本保存）。",
 			InputSchema: schemaObj(map[string]any{
 				"id": propInt("prompt id"), "title": propString("标题"),
-				"user_prompt":        propString("核心内容：完整、自包含、会被复制给 agent 执行的提示词"),
+				"user_prompt":        propString("核心内容：完整、自包含、会被复制给 agent 执行的提示词；保留原有 {{变量名}} / {{变量名 | default(默认值)}} 写法"),
 				"notes":              propString("备注/使用说明"),
 				"change_note":        propString("版本修改备注：简短说明本次创建/修改主要做了什么（不超过 30 字，随版本保存）"),
 				"folder_id":          propNullable([]string{"integer", "null"}, "文件夹 id 或 null"),

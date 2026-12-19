@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -75,8 +76,8 @@ func assertMigratedToLatest(t *testing.T, dir string, db *sql.DB) {
 	if err := db.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&maxV); err != nil {
 		t.Fatal(err)
 	}
-	if maxV != 18 {
-		t.Fatalf("max migration version = %d, want 18", maxV)
+	if maxV != 19 {
+		t.Fatalf("max migration version = %d, want 19", maxV)
 	}
 	files, err := loadMigrationFiles()
 	if err != nil {
@@ -123,6 +124,10 @@ func assertMigratedToLatest(t *testing.T, dir string, db *sql.DB) {
 	if !triggerHasWhen(db, "prompts_fts_au") {
 		t.Fatal("legacy Node FTS WHEN trigger missing")
 	}
+	var assistantPrompt string
+	if err := db.QueryRow(`SELECT system_prompt FROM ai_assistant_settings WHERE id = 1`).Scan(&assistantPrompt); err != nil || !strings.Contains(assistantPrompt, "{{变量名 | default(默认值)}}") {
+		t.Fatalf("default assistant prompt missing variable default guidance: %v", err)
+	}
 	var usageTables int
 	_ = db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='usage_events'`).Scan(&usageTables)
 	if usageTables != 0 {
@@ -156,7 +161,7 @@ func TestMigrationFreshAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fresh migrate: %v", err)
 	}
-	if a.schemaV != 18 {
+	if a.schemaV != 19 {
 		t.Fatalf("schemaV = %d", a.schemaV)
 	}
 	assertMigratedToLatest(t, dir, a.db)
@@ -166,13 +171,13 @@ func TestMigrationFreshAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second start migrate: %v", err)
 	}
-	if a2.schemaV != 18 {
+	if a2.schemaV != 19 {
 		t.Fatalf("second schemaV = %d", a2.schemaV)
 	}
 	var count int
 	_ = a2.db.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&count)
-	if count != 18 {
-		t.Fatalf("migration rows count = %d, want 18", count)
+	if count != 19 {
+		t.Fatalf("migration rows count = %d, want 19", count)
 	}
 	_ = a2.Close()
 }
@@ -250,7 +255,7 @@ func TestMigrationFromManualBypassStateWithNodeLegacy(t *testing.T) {
 	}
 	var v2files []migrationFile
 	for _, f := range files {
-		if f.version >= 11 {
+		if f.version >= 11 && f.version <= 18 {
 			v2files = append(v2files, f)
 		}
 	}
@@ -289,7 +294,7 @@ func TestMigrationFromManualBypassStateWithoutNodeLegacy(t *testing.T) {
 	}
 	var v2files []migrationFile
 	for _, f := range files {
-		if f.version >= 11 {
+		if f.version >= 11 && f.version <= 18 {
 			v2files = append(v2files, f)
 		}
 	}

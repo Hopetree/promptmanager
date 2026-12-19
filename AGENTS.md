@@ -4,13 +4,13 @@
 
 - **后端**：Go 1.26 单二进制（`cmd/promptmanager` + `internal/app`），标准库 `net/http` 路由，SQLite 使用 `modernc.org/sqlite`（纯 Go，WAL + FTS5 trigram）。
 - **前端**：React 19 + antd 6 + Vite，源码 `web/`；构建产物 `dist/web` 通过 `scripts/sync-web.mjs` 复制到 `internal/webdist/files` 并用 `go:embed` 内嵌。
-- **数据库**：`migrations/*.sql` 内嵌（`go:embed`），`schema_migrations` 记录版本；当前 schema v18：001–007 原始结构；008–010 为兼容 Node 1.8/1.9 线的迁移（008 变量记忆列、009 FTS WHEN 触发器、010 schema_migrations.checksum）；011–018 为 v2 自有迁移（AI 配置/对话/助手设置/版本备注/会话保留策略/移除使用统计）。已应用的 001–018 迁移不要修改；新增迁移从 019_ 开始。
+- **数据库**：`migrations/*.sql` 内嵌（`go:embed`），`schema_migrations` 记录版本；当前 schema v19：001–007 原始结构；008–010 为兼容 Node 1.8/1.9 线的迁移（008 变量记忆列、009 FTS WHEN 触发器、010 schema_migrations.checksum）；011–018 为 v2 自有迁移（AI 配置/对话/助手设置/版本备注/会话保留策略/移除使用统计）；019 更新内置 AI 助手默认文案以掌握变量默认值语法。已应用的 001–019 迁移不要修改；新增迁移从 020_ 开始。
 - **迁移编号兼容**：v2.0.0 曾把自有迁移编号为 008–015，与 Node 1.8/1.9 冲突。`internal/app/migrate()` 会识别旧 v2 名称行（`legacyV2MigrationMap`）并自动映射到 011–018；若旧行占用了 8–10 且物理上已有 Node 结构（remember_variables / FTS WHEN / checksum），会补记对应的 Node 迁移行；不要手工修改 `schema_migrations`。
 - **单一能力层**：`internal/app/mcp.go` 的 `tools()` 注册表同时服务 MCP（HTTP + stdio）和 LLM 对话；新增能力只改注册表，MCP 清单页面会自动显示。
 - **管理后台**：`web/src/components/AdminView.tsx`（`/admin` 独立页面 + 左侧菜单），面板在 `AdminPanels.tsx` / `ChatPanel.tsx`。
 - **提示词定向对话**：`ChatPanel` 支持 `promptId/promptTitle`；`POST /api/llm/chat` 新会话可带 `prompt_id`，后端把提示词 id 注入 system prompt；`GET /api/llm/conversations?prompt_id=N` 按提示词筛选；`GET .../messages` 返回 `pending_actions` 以恢复待确认卡片。
 - **字段语义**：`user_prompt` 是唯一会被复制给 Agent 执行的完整自包含提示词，也是变量提取与渲染的唯一来源。`system_prompt` 已彻底弃用（仅保留数据库旧列兼容，不展示、不进 API/工具、不复制、不渲染、不作为优化约束，提示词更新时自动清空）；优化要求只以用户在定向对话里当次说的内容为准。
-- **AI 助手系统提示词**：全局系统提示词与提示词定向对话附加规则存放在 `ai_assistant_settings`（迁移 013），通过 `GET/PUT /api/llm/assistant-settings` 与管理后台「模型配置」管理；定向模板支持 `{{prompt_id}}` / `{{prompt_title}}` 占位符；不要再把运行时系统提示词写死在代码里（代码中的常量仅作缺省与恢复默认）。
+- **AI 助手系统提示词**：全局系统提示词与提示词定向对话附加规则存放在 `ai_assistant_settings`（迁移 013，019 更新默认文案），通过 `GET/PUT /api/llm/assistant-settings` 与管理后台「模型配置」管理；定向模板支持 `{{prompt_id}}` / `{{prompt_title}}` 占位符；默认文案与 MCP `prompt_get` / `prompt_render` / `prompt_create` / `prompt_update` 工具说明都包含变量默认值语法（`{{变量名 | default(默认值)}}`、`\|`、引号内 `\n`、只支持 `default`、未知过滤器按字面）；不要再把运行时系统提示词写死在代码里（代码中的常量仅作缺省与恢复默认）。
 - **变量语法**：`{{变量名}}` 与 `{{变量名 | default(默认值)}}`（竖线可转义为 `\|`；两端成对引号内原样保留空白并把字面 `\n` 转为真实换行）；`GET /api/prompts/:id/variables` 返回 `variables` 与 `defaults`，`POST .../render` 未填回落默认值、显式空串渲染成空；变量值 CRLF/CR 统一归一为 LF；前端 `web/src/pure.ts` 与服务端 `internal/app/variables.go` 语义保持一致。`Prompt` 的 `remember_variables` 开关默认真（服务端字段），变量值本身仍只存浏览器 localStorage `pm-vars:<id>`；关闭时删除本地记忆、弹窗不预填。
 - **版本生成规则（FR-129）**：只有内容字段（`title` / `user_prompt` / `notes`；`system_prompt` 已弃用不参与）真的变化时才 `version_no + 1`、写版本快照并更新 `updated_at`；收藏/移动/标签/变量记忆开关/排序不产生版本；回滚内容与当前一致时不产生新版本。`prompt_versions.change_note`（迁移 014/015/016，最多 30 字）随版本持久化，创建/更新必填口径仅针对会生成新版本的更新；回滚自动生成简短备注；导出/导入随版本保留。
 - **变量记忆与填值**：填值弹窗与编辑器变量面板均为多行 TextArea；有默认值的变量可留空并显示「可留空」；填值弹窗「清空」清表单并删本地记忆；编辑器保存关闭记忆时也删本地残留。

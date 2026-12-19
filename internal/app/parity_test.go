@@ -402,3 +402,82 @@ func TestVariablesAPIAndRenderDefaults(t *testing.T) {
 		t.Fatalf("missing should be empty: %s", raw)
 	}
 }
+
+func TestAssistantDefaultsExplainVariableDefaultSyntax(t *testing.T) {
+	a := newTestApp(t)
+	settings := a.getAssistantSettings()
+	if settings.SystemPrompt != defaultAssistantSystemPrompt {
+		t.Fatal("fresh DB system prompt should equal updated default constant")
+	}
+	if settings.BoundPromptTemplate != defaultBoundPromptTemplate {
+		t.Fatal("fresh DB bound prompt should equal updated default constant")
+	}
+	for label, text := range map[string]string{"system": settings.SystemPrompt, "bound": settings.BoundPromptTemplate} {
+		wants := []string{"{{变量名 | default(默认值)}}", "\\|", "\\n"}
+		if label == "system" {
+			wants = append(wants, "default()", "prompt_get", "prompt_render")
+		} else {
+			wants = append(wants, "prompt_get", "defaults")
+		}
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Fatalf("%s prompt missing %q: %s", label, want, text)
+			}
+		}
+	}
+	byName := map[string]Tool{}
+	for _, tool := range a.tools() {
+		byName[tool.Name] = tool
+	}
+	for _, name := range []string{"prompt_get", "prompt_render", "prompt_create", "prompt_update"} {
+		if !strings.Contains(byName[name].Description, "default(") && !strings.Contains(byName[name].Description, "defaults") {
+			t.Fatalf("%s description missing variable default guidance: %s", name, byName[name].Description)
+		}
+	}
+	if !strings.Contains(fmt.Sprint(byName["prompt_render"].Description), "未提供") || !strings.Contains(byName["prompt_get"].Description, "defaults") {
+		t.Fatalf("tool descriptions incomplete: %+v", byName)
+	}
+}
+
+func TestMigration019UpdatesDefaultsAndPreservesCustom(t *testing.T) {
+	// Default old DB (schema 18) gets the new guidance from migration 019.
+	dir := t.TempDir()
+	db := seedMigrationsUpTo(t, dir, 18)
+	var old string
+	if err := db.QueryRow(`SELECT system_prompt FROM ai_assistant_settings WHERE id = 1`).Scan(&old); err != nil {
+		t.Fatalf("read old default: %v", err)
+	}
+	if strings.Contains(old, "{{变量名 | default(默认值)}}") {
+		t.Fatal("pre-019 seed unexpectedly already has default syntax guidance")
+	}
+	_ = db.Close()
+	a, err := New(Config{DataDir: dir, Version: Version})
+	if err != nil {
+		t.Fatalf("migrate 019: %v", err)
+	}
+	if a.schemaV != 19 {
+		t.Fatalf("schemaV = %d, want 19", a.schemaV)
+	}
+	settings := a.getAssistantSettings()
+	if settings.SystemPrompt != defaultAssistantSystemPrompt || settings.BoundPromptTemplate != defaultBoundPromptTemplate {
+		t.Fatalf("migration 019 did not align defaults with constants: %+v", settings)
+	}
+	_ = a.Close()
+
+	// Customized admin prompts without legacy markers must not be overwritten.
+	dir2 := t.TempDir()
+	db2 := seedMigrationsUpTo(t, dir2, 18)
+	if _, err := db2.Exec(`UPDATE ai_assistant_settings SET system_prompt = 'CUSTOM SYS', bound_prompt_template = 'CUSTOM BOUND' WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db2.Close()
+	a2, err := New(Config{DataDir: dir2, Version: Version})
+	if err != nil {
+		t.Fatalf("migrate custom DB: %v", err)
+	}
+	defer a2.Close()
+	custom := a2.getAssistantSettings()
+	if custom.SystemPrompt != "CUSTOM SYS" || custom.BoundPromptTemplate != "CUSTOM BOUND" {
+		t.Fatalf("migration 019 overwrote custom prompts: %+v", custom)
+	}
+}

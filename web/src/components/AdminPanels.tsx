@@ -686,7 +686,7 @@ export function ModelPanel({ onUnauthorized, onOpenAI }: ModelPanelProps) {
             label="全局系统提示词"
             name="system_prompt"
             rules={[{ required: true, whitespace: true, message: '全局系统提示词不能为空' }]}
-            extra="所有 AI 对话都会附加这段说明，用于设定助手角色、字段语义（user_prompt 必须完整自包含）和工具使用规则。"
+            extra="所有 AI 对话都会附加这段说明，用于设定助手角色、字段语义（user_prompt 必须完整自包含）和工具使用规则；默认文案已包含变量默认值语法 {{变量名 | default(默认值)}} 说明。"
           >
             <Input.TextArea rows={8} placeholder="输入 AI 管理助手的全局系统提示词" />
           </Form.Item>
