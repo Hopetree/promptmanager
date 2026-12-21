@@ -16,16 +16,19 @@
 ```bash
 docker compose up -d --build
 # 或者直接：
-docker build -t promptmanager:2.2.5 .
-docker run -d --name promptmanager -p 8767:8767 -v "$PWD/data:/data" promptmanager:2.2.5
+docker build -t promptmanager:2.2.6 .
+sudo mkdir -p /var/log/promptmanager/app && sudo chown -R 65532:65532 /var/log/promptmanager/app
+docker run -d --name promptmanager -p 8767:8767 \
+  -v "$PWD/data:/data" -v /var/log/promptmanager/app:/var/log/promptmanager \
+  -e LOG_FILE=/var/log/promptmanager/promptmanager.log promptmanager:2.2.6
 
 # 首次设置管理员口令（从 stdin 读取，不进入环境变量、不进镜像）
 printf '%s\n' '你的强口令' | docker exec -i promptmanager /app/promptmanager user set-password --username admin
 
-curl -s http://127.0.0.1:8767/healthz   # {"status":"ok","version":"2.2.5"}
+curl -s http://127.0.0.1:8767/healthz   # {"status":"ok","version":"2.2.6"}
 ```
 
-> 容器内以 nonroot（uid 65532）运行；使用宿主目录挂载时请确保目录属主可写：`sudo chown -R 65532:65532 ./data`。
+> 容器内以 nonroot（uid 65532）运行；使用宿主目录挂载时请确保目录属主可写：`sudo chown -R 65532:65532 ./data`。日志同时输出到 stderr 与 `LOG_FILE`（按 10MB 轮转保留 5 个文件），生产环境将 `/var/log/promptmanager/app` 挂载到宿主机即可避免容器重建后日志丢失。
 
 ### 从源码运行
 
@@ -104,6 +107,7 @@ DATA_DIR=./data PORT=8767 ./dist/promptmanager serve
 | `TRUST_PROXY` | `false` | 有反向代理时设 `1`，来源 IP 取 `X-Forwarded-For` |
 | `PUBLIC_ORIGIN` | 空 | 对外 HTTPS origin（只接受 `https://host[:port]`，如 `https://pm.example.com`）；设置后 cookie 加 `Secure` 并下发 HSTS，也作为 MCP 端点/同步实例默认来源。内网 HTTP 访问请留空 |
 | `TOKEN_ENC_KEY` | 空 | 可选，64 位 hex 的 32 字节加密密钥；缺省自动生成 `<DATA_DIR>/token-enc.key`（0600） |
+| `LOG_FILE` | 空 | 可选日志文件路径；设置后结构化日志同时写入 stderr 与文件（0600，按 10MB 轮转保留 5 个历史文件） |
 | `SYNC_GITHUB_API_BASE` | `https://api.github.com` | 远程同步 GitHub API 基地址（测试可注入） |
 
 ## CLI 子命令

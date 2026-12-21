@@ -11,7 +11,7 @@
 services:
   promptmanager:
     build: .
-    image: promptmanager:2.2.5
+    image: promptmanager:2.2.6
     container_name: promptmanager
     restart: unless-stopped
     ports:
@@ -26,11 +26,14 @@ services:
       CORS_ORIGINS: ""
       TRUST_PROXY: ""
       PUBLIC_ORIGIN: ""
+      LOG_FILE: /var/log/promptmanager/promptmanager.log
       TZ: Asia/Shanghai
     volumes:
       # 宿主目录属主需允许容器内 nonroot（uid 65532）写入：
-      #   sudo chown -R 65532:65532 /data/promptmanager
+      #   sudo chown -R 65532:65532 /data/promptmanager /var/log/promptmanager/app
       - /data/promptmanager:/data
+      # 日志映射到宿主机，容器重建不丢失（按 10MB 轮转保留 5 个文件）
+      - /var/log/promptmanager/app:/var/log/promptmanager
     security_opt:
       - no-new-privileges:true
     cap_drop:

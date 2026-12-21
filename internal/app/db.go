@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	_ "modernc.org/sqlite"
+	sqlite "modernc.org/sqlite"
 
 	"promptmanager/migrations"
 )
@@ -48,10 +48,35 @@ func secureDatabaseFiles(dbPath string) {
 	}
 }
 
+var persistWALOnce sync.Once
+
+// keepWALOnClose enables SQLITE_FCNTL_PERSIST_WAL on every new connection.
+// The long-running server keeps a connection open; short-lived CLI processes
+// (export / migrate / token / user ...) open a second connection to the same
+// database. By default SQLite checkpoints and unlinks pm.db-wal / pm.db-shm
+// when the CLI connection closes, while the server keeps writing to the now
+// unlinked inodes — those commits disappear on the next restart. Persist WAL
+// keeps the files in place so every process sees the same live WAL.
+func keepWALOnClose() {
+	persistWALOnce.Do(func() {
+		sqlite.RegisterConnectionHook(func(conn sqlite.ExecQuerierContext, _ string) error {
+			fc, ok := conn.(sqlite.FileControl)
+			if !ok {
+				return fmt.Errorf("sqlite connection does not support FileControl")
+			}
+			if _, err := fc.FileControlPersistWAL("main", 1); err != nil {
+				return fmt.Errorf("enable persist_wal: %w", err)
+			}
+			return nil
+		})
+	})
+}
+
 func New(cfg Config) (*App, error) {
 	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
 		return nil, err
 	}
+	keepWALOnClose()
 	dbPath := filepath.Join(cfg.DataDir, "pm.db")
 	secureDatabaseFiles(dbPath)
 	dsn := "file:" + dbPath + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)"

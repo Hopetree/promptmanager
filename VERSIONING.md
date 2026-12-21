@@ -94,6 +94,6 @@
 
 ## 7. 当前仓库状态（记录基线，发版时以实际仓库为准）
 
-- 当前最新 tag：`v2.2.5`；已有 29 个 tag 均符合 `vX.Y.Z` 或 `vX.Y.Z-beta.N` 格式。
-- 当前版本声明值：`2.2.5`（`package.json`、`package-lock.json` 根条目、`internal/app/util.go`、`README.md`、`deploy/README.md`、`docker-compose.yml`、`CHANGELOG.md` 已一致）。
+- 当前最新 tag：`v2.2.6`；已有 30 个 tag 均符合 `vX.Y.Z` 或 `vX.Y.Z-beta.N` 格式。
+- 当前版本声明值：`2.2.6`（`package.json`、`package-lock.json` 根条目、`internal/app/util.go`、`README.md`、`deploy/README.md`、`docker-compose.yml`、`CHANGELOG.md` 已一致）。
 - 当前数据库 migration 最新版本：`019`（schema v19）。

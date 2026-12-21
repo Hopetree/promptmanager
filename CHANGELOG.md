@@ -2,6 +2,21 @@
 
 > 采用 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 结构，版本遵循语义化版本。历史 1.x 版本记录保留在 git 历史中。
 
+## [2.2.6] — 2026-12-21
+
+**修复保存提示词卡死与 WAL 丢失风险，并补充结构化日志与宿主机日志落盘。**
+
+### 修复
+
+- **保存带文件夹的提示词死锁**：`updatePrompt` 在事务中调用复用 `a.db` 的 `folderExists`，而 SQLite 连接池上限为 1，导致带 `folder_id` 的更新占住唯一连接后等待自身，整个服务所有数据库操作阻塞。改为事务内查询 `folderExistsTx`。
+- **CLI 关闭连接导致运行中服务 WAL/SHM 被删除**：`export`、`migrate`、`token`、`user` 等短命进程打开并关闭第二个连接时，SQLite 默认 checkpoint 并 unlink `pm.db-wal` / `pm.db-shm`，运行中的服务继续写入已删除 inode，重启后丢失数据。现为所有连接启用 `SQLITE_FCNTL_PERSIST_WAL`，保持 WAL/SHM 文件不被删除。
+
+### 新增与改进
+
+- **结构化日志**：使用 `log/slog` 记录启动信息（版本、schema、数据目录、日志文件、PID）；写请求记录 `request started`，API/MCP 请求完成记录状态码、耗时、字节数、渠道与用户；超过 1 秒记录 `slow request`（Warn），5xx 记录 `request failed` / `handler error`（含内部错误信息，客户端响应仍不泄露内部细节）；`/healthz` 正常不记录。
+- **可选日志文件（`LOG_FILE`）**：设置后日志同时写入 stderr 与指定文件（0600），按 10MB 轮转保留 5 个历史文件。Docker 部署模板增加 `/var/log/promptmanager/app:/var/log/promptmanager` 挂载与 `LOG_FILE=/var/log/promptmanager/promptmanager.log`，生产日志落到宿主机目录，容器重建也不丢失。
+- 无数据库迁移，schema 保持 v19。
+
 ## [2.2.5] — 2026-12-19
 
 **版本管理规范落地 + 模型配置温度提示校准。**

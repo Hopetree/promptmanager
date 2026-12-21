@@ -93,6 +93,13 @@ func (a *App) folderExists(id int64) bool {
 	return a.db.QueryRow(`SELECT 1 FROM folders WHERE id = ?`, id).Scan(&one) == nil
 }
 
+// folderExistsTx 与 folderExists 语义一致，但复用调用方已开启的事务连接。
+// db 只有 1 个连接（SetMaxOpenConns(1)），事务内不能再走 a.db，否则会永久等待连接。
+func folderExistsTx(tx *sql.Tx, id int64) bool {
+	var one int
+	return tx.QueryRow(`SELECT 1 FROM folders WHERE id = ?`, id).Scan(&one) == nil
+}
+
 func (a *App) normalizeTags(raw []string) []string {
 	seen := map[string]bool{}
 	out := []string{}
@@ -465,7 +472,7 @@ func (a *App) updatePrompt(id int64, in PromptInput) (Prompt, error) {
 		next.Notes = *in.Notes
 	}
 	if in.FolderIDSet {
-		if in.FolderID != nil && !a.folderExists(*in.FolderID) {
+		if in.FolderID != nil && !folderExistsTx(tx, *in.FolderID) {
 			return Prompt{}, invalidBody(map[string]any{"path": "folder_id", "message": "文件夹不存在"})
 		}
 		next.FolderID = in.FolderID

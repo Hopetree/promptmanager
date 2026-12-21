@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const Version = "2.2.5"
+const Version = "2.2.6"
 
 // Config is the runtime configuration (environment variable table preserved from the Node build).
 type Config struct {
@@ -28,6 +28,7 @@ type Config struct {
 	TrustProxy         bool
 	PublicOrigin       string
 	SyncGitHubAPIBase  string
+	LogFile            string
 	Version            string
 }
 
@@ -76,6 +77,12 @@ func LoadConfig() (Config, error) {
 	abs, err := filepath.Abs(cfg.DataDir)
 	if err == nil {
 		cfg.DataDir = abs
+	}
+	cfg.LogFile = envString("LOG_FILE")
+	if cfg.LogFile != "" {
+		if abs, err := filepath.Abs(cfg.LogFile); err == nil {
+			cfg.LogFile = abs
+		}
 	}
 	cfg.PublicOrigin = envString("PUBLIC_ORIGIN")
 	if cfg.PublicOrigin != "" {

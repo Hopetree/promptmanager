@@ -15,3 +15,5 @@ printf '%s\n' '你的强口令' | docker exec -i promptmanager /app/promptmanage
 ```
 
 使用宿主目录挂载 `/data` 时，请确保目录属主为 uid 65532（`chown -R 65532:65532 /data/promptmanager`）。
+
+设置 `LOG_FILE`（例如 `/var/log/promptmanager/promptmanager.log`）后，`log/slog` 结构化日志会同时写入 stderr 与文件（0600，按 10MB 轮转保留 5 个历史文件）；将宿主机目录挂载到容器 `/var/log/promptmanager` 并保证属主为 uid 65532，即可让日志持久化在宿主机。

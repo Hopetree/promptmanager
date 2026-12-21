@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func newTestApp(t *testing.T) *App {
@@ -689,6 +690,59 @@ func TestVersionChangeNoteTravelsWithVersion(t *testing.T) {
 	got := versions2["items"].([]any)[1].(map[string]any)["change_note"]
 	if got != "补充安全审查维度" {
 		t.Fatalf("import lost change_note: %v %s", got, raw)
+	}
+}
+
+func TestUpdatePromptWithFolderDoesNotDeadlock(t *testing.T) {
+	a := newTestApp(t)
+	cookie := a.testSession(t)
+	srv := httptest.NewServer(a)
+	defer srv.Close()
+
+	_, folder, raw := apiJSON(t, srv.Config.Handler, "POST", "/api/folders", cookie, "", map[string]any{"name": "写作", "parent_id": nil})
+	if folder == nil {
+		t.Fatalf("create folder: %s", raw)
+	}
+	folderID := int64(folder["id"].(float64))
+	code, created, raw := apiJSON(t, srv.Config.Handler, "POST", "/api/prompts", cookie, "", map[string]any{
+		"title": "带文件夹的提示词", "user_prompt": "第一版", "folder_id": folderID,
+	})
+	if code != 201 {
+		t.Fatalf("create prompt: %d %s", code, raw)
+	}
+	id := int64(created["id"].(float64))
+
+	// Frontend PromptEditor always sends folder_id on save; a non-null folder_id must not
+	// issue a.db query while the single-connection transaction is open.
+	body, _ := json.Marshal(map[string]any{
+		"title": "带文件夹的提示词", "user_prompt": "第二版", "folder_id": folderID, "change_note": "更新内容",
+	})
+	req := httptest.NewRequest("PUT", fmt.Sprintf("/api/prompts/%d", id), bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Cookie", "pm_sid="+cookie)
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		srv.Config.Handler.ServeHTTP(rec, req)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("PUT /api/prompts/:id with folder_id deadlocked (blocked waiting for the single DB connection)")
+	}
+	if rec.Code != 200 {
+		t.Fatalf("update prompt: %d %s", rec.Code, rec.Body.String())
+	}
+	var updated map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &updated)
+	if int(updated["version_no"].(float64)) != 2 || int64(updated["folder_id"].(float64)) != folderID {
+		t.Fatalf("unexpected updated prompt: %s", rec.Body.String())
+	}
+	// Nonexistent folder still rejected cleanly after the transaction begins.
+	code, _, raw = apiJSON(t, srv.Config.Handler, "PUT", fmt.Sprintf("/api/prompts/%d", id), cookie, "", map[string]any{"folder_id": 999999})
+	if code != 400 || !strings.Contains(raw, "文件夹不存在") {
+		t.Fatalf("missing folder should be 400, got %d %s", code, raw)
 	}
 }
 

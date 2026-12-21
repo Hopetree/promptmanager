@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -171,6 +172,11 @@ func serve() error {
 	}
 	defer a.Close()
 	cfg := a.Config()
+	closeLog, err := app.SetupLogging(cfg.LogFile)
+	if err != nil {
+		return err
+	}
+	defer closeLog()
 	addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
 	srv := &http.Server{Addr: addr, Handler: a, ReadHeaderTimeout: 10 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -195,7 +201,16 @@ func serve() error {
 		defer cancel()
 		_ = srv.Shutdown(shutdownCtx)
 	}()
-	fmt.Printf("promptmanager listening on %s (HOST=%s PORT=%d, DATA_DIR=%s)\n", addr, cfg.Host, cfg.Port, cfg.DataDir)
+	slog.Info("promptmanager listening",
+		"addr", addr,
+		"host", cfg.Host,
+		"port", cfg.Port,
+		"data_dir", cfg.DataDir,
+		"log_file", cfg.LogFile,
+		"version", app.Version,
+		"schema_version", a.SchemaVersion(),
+		"pid", os.Getpid(),
+	)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

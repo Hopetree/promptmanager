@@ -41,9 +41,12 @@ curl -s http://127.0.0.1:8767/healthz
 ## 容器
 
 ```bash
-docker build -t promptmanager:2.2.5 .
-docker run -d --name promptmanager -p 8767:8767 -v /data/promptmanager:/data promptmanager:2.2.5
+docker build -t promptmanager:2.2.6 .
+sudo mkdir -p /var/log/promptmanager/app && sudo chown -R 65532:65532 /var/log/promptmanager/app
+docker run -d --name promptmanager -p 8767:8767 \
+  -v /data/promptmanager:/data -v /var/log/promptmanager/app:/var/log/promptmanager \
+  -e LOG_FILE=/var/log/promptmanager/promptmanager.log promptmanager:2.2.6
 printf '%s\n' '你的强口令' | docker exec -i promptmanager /app/promptmanager user set-password --username admin
 ```
 
-最终镜像为 `distroless/static` 非 root 镜像，**只有 Go 二进制进程**，不含 Node、npm 或 shell。
+最终镜像为 `distroless/static` 非 root 镜像，**只有 Go 二进制进程**，不含 Node、npm 或 shell。设置 `LOG_FILE` 后结构化日志同时写入容器 stderr 与宿主机映射目录（0600，10MB 轮转保留 5 个文件）；不设置时只写 stderr（systemd 部署仍走 journald）。

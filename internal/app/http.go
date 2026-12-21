@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"mime"
 	"net"
 	"net/http"
@@ -146,6 +147,13 @@ func (a *App) wrap(fn func(http.ResponseWriter, *http.Request) error) http.Handl
 func (a *App) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	appErr := asAppError(err)
 	if appErr != nil {
+		if appErr.Status >= 500 {
+			attrs := []any{"method", r.Method, "path", r.URL.Path, "status", appErr.Status, "code", appErr.Code}
+			if appErr.Message != "" {
+				attrs = append(attrs, "error", appErr.Message)
+			}
+			slog.Error("handler error", attrs...)
+		}
 		body := map[string]any{"error": appErr.Code}
 		if appErr.Details != nil {
 			body["details"] = appErr.Details
@@ -158,9 +166,11 @@ func (a *App) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	var keyErr *TokenKeyUnavailableError
 	if errors.As(err, &keyErr) {
+		slog.Error("handler error", "method", r.Method, "path", r.URL.Path, "status", 500, "code", "token_enc_key_unavailable", "error", err)
 		writeJSONStatus(w, 500, map[string]any{"error": "token_enc_key_unavailable", "message": "服务端加密密钥不可用：请确认 <DATA_DIR>/token-enc.key 可读写（或正确设置了 TOKEN_ENC_KEY）。"})
 		return
 	}
+	slog.Error("handler error", "method", r.Method, "path", r.URL.Path, "status", 500, "code", "internal_error", "error", err)
 	writeJSONStatus(w, 500, map[string]any{"error": "internal_error"})
 }
 
@@ -220,6 +230,11 @@ func rawToNullableID(raw map[string]json.RawMessage, key string) (bool, *int64, 
 // ---- Server entry + middleware ----
 
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	rw := &statusResponseWriter{ResponseWriter: w}
+	w = rw
+	start := time.Now()
+	a.logRequestStarted(r)
+	defer a.logRequestFinished(r, rw, start)
 	// Security headers on every response.
 	h := w.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
