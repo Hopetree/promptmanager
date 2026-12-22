@@ -745,6 +745,35 @@ export function SystemPanel({ onSignedOut }: SystemPanelProps) {
           items={[
             { key: 'version', label: '版本', children: health?.version ?? '…' },
             { key: 'status', label: '服务状态', children: health?.status === 'ok' ? <Tag color="green">运行中</Tag> : '…' },
+            {
+              key: 'repo',
+              label: '开源项目',
+              children: (
+                <Space size={12} wrap>
+                  <Typography.Link
+                    href="https://github.com/Hopetree/promptmanager"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    https://github.com/Hopetree/promptmanager
+                  </Typography.Link>
+                  <Typography.Link
+                    href="https://github.com/Hopetree/promptmanager/issues"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    问题反馈
+                  </Typography.Link>
+                  <Typography.Link
+                    href="https://github.com/Hopetree/promptmanager/blob/main/CHANGELOG.md"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    更新日志
+                  </Typography.Link>
+                </Space>
+              ),
+            },
             { key: 'arch', label: '运行形态', children: 'Go 单二进制 + 内嵌前端静态资源（容器内仅一个 Go 进程）' },
             { key: 'db', label: '数据存储', children: 'SQLite（WAL 模式，DATA_DIR/pm.db）' },
             { key: 'mcp', label: 'MCP', children: 'Streamable HTTP POST /mcp + stdio（promptmanager mcp）' },
