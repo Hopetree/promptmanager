@@ -255,6 +255,8 @@ export const api = {
   saveAssistantSettings: (input: {
     system_prompt?: string;
     bound_prompt_template?: string;
+    general_suggestions?: string[];
+    bound_suggestions?: string[];
     conversation_retention_days?: number;
     max_messages_per_conversation?: number;
   }) => request<AssistantSettingsView>('PUT', '/api/llm/assistant-settings', input),

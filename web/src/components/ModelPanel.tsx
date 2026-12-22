@@ -68,6 +68,8 @@ interface TemperatureForm {
 interface AssistantPromptForm {
   system_prompt: string;
   bound_prompt_template: string;
+  general_suggestions: string;
+  bound_suggestions: string;
 }
 
 interface ProtocolMeta {
@@ -182,6 +184,8 @@ export function ModelPanel({ onUnauthorized, onOpenAI }: ModelPanelProps) {
       assistantForm.setFieldsValue({
         system_prompt: view.system_prompt,
         bound_prompt_template: view.bound_prompt_template,
+        general_suggestions: view.general_suggestions.join('\n'),
+        bound_suggestions: view.bound_suggestions.join('\n'),
       });
     },
     [assistantForm],
@@ -494,12 +498,19 @@ export function ModelPanel({ onUnauthorized, onOpenAI }: ModelPanelProps) {
     setSavingAssistant(true);
     try {
       const values = await assistantForm.validateFields();
+      const splitLines = (raw: string): string[] =>
+        raw
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter((line) => line !== '');
       const view = await api.saveAssistantSettings({
         system_prompt: values.system_prompt,
         bound_prompt_template: values.bound_prompt_template,
+        general_suggestions: splitLines(values.general_suggestions),
+        bound_suggestions: splitLines(values.bound_suggestions),
       });
       applyAssistant(view);
-      void message.success('AI 助手系统提示词已保存（立即生效）');
+      void message.success('AI 助手设置已保存（立即生效）');
     } catch (caught) {
       if (caught instanceof Error && 'errorFields' in caught) return;
       handleError(caught);
@@ -513,8 +524,10 @@ export function ModelPanel({ onUnauthorized, onOpenAI }: ModelPanelProps) {
     assistantForm.setFieldsValue({
       system_prompt: assistantSettings.default_system_prompt,
       bound_prompt_template: assistantSettings.default_bound_prompt_template,
+      general_suggestions: assistantSettings.default_general_suggestions.join('\n'),
+      bound_suggestions: assistantSettings.default_bound_suggestions.join('\n'),
     });
-    void message.info('已填入默认内容，点击「保存系统提示词」后生效');
+    void message.info('已填入默认内容，点击「保存助手设置」后生效');
   };
 
   if (loading && channels.length === 0 && assistantSettings === null) {
@@ -831,9 +844,9 @@ export function ModelPanel({ onUnauthorized, onOpenAI }: ModelPanelProps) {
         <div className="pm-section-head">
           <div>
             <div className="pm-section-eyebrow">Assistant Behavior</div>
-            <h3 className="pm-section-title">AI 助手系统提示词</h3>
+            <h3 className="pm-section-title">AI 助手设置</h3>
             <p className="pm-section-desc">
-              保存到服务端数据库后立即生效；用于设定助手角色、字段语义与工具使用规则，不会覆盖管理员自定义内容。
+              保存到服务端数据库后立即生效；用于设定助手角色、字段语义、工具使用规则与对话快捷提示词，不会覆盖管理员自定义内容。
             </p>
           </div>
           <Space wrap>
@@ -841,7 +854,7 @@ export function ModelPanel({ onUnauthorized, onOpenAI }: ModelPanelProps) {
               恢复默认
             </Button>
             <Button size="small" type="primary" loading={savingAssistant} onClick={() => void saveAssistant()}>
-              保存系统提示词
+              保存助手设置
             </Button>
           </Space>
         </div>
@@ -861,9 +874,25 @@ export function ModelPanel({ onUnauthorized, onOpenAI }: ModelPanelProps) {
           >
             <Input.TextArea rows={5} placeholder="输入针对单条提示词修改时的附加规则" />
           </Form.Item>
+          <div className="pm-form-two-col">
+            <Form.Item
+              label="通用对话快捷提示词"
+              name="general_suggestions"
+              extra="每行一条；直接对话空状态最多显示前 5 条，超出自动隐藏。"
+            >
+              <Input.TextArea rows={3} placeholder="输入通用对话空状态显示的快捷提示词" />
+            </Form.Item>
+            <Form.Item
+              label="修改提示词快捷提示词"
+              name="bound_suggestions"
+              extra="每行一条；绑定提示词的修改对话空状态最多显示前 5 条，超出自动隐藏。"
+            >
+              <Input.TextArea rows={3} placeholder="输入修改提示词空状态显示的快捷提示词" />
+            </Form.Item>
+          </div>
         </Form>
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          提示词保存在服务端数据库中；修改保存后对后续对话立即生效，已有历史消息不会改写。
+          设置保存在服务端数据库中；修改保存后对后续对话立即生效，已有历史消息不会改写。快捷提示词对话框仅展示前 5 条。
         </Typography.Text>
       </div>
 

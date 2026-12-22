@@ -764,9 +764,6 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
       onChanged={refresh}
       onUnauthorized={handleUnauthorized}
       onReorderFolders={(parentId, ids) => void reorderFolders(parentId, ids)}
-      favoriteOnly={filters.favorite}
-      favoriteCount={data?.library_counts?.favorites ?? 0}
-      onToggleFavorite={() => applyFilters({ favorite: !filters.favorite })}
     />
   );
 
@@ -830,7 +827,7 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
       */}
       <Layout hasSider={!isMobile && !isNarrow} className="pm-workspace-body" style={{ background: 'transparent' }}>
         {!isMobile && !isNarrow && (
-          <Layout.Sider width={228} className="pm-workspace-sider" style={{ background: 'transparent', padding: 0 }}>
+          <Layout.Sider width={252} className="pm-workspace-sider" style={{ background: 'transparent', padding: 0 }}>
             <div className="pm-sidebar-sticky">
               <SidebarPanel
                 folders={folders}
@@ -843,9 +840,6 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
                 onChanged={refresh}
                 onUnauthorized={handleUnauthorized}
                 onReorderFolders={(parentId, ids) => void reorderFolders(parentId, ids)}
-                favoriteOnly={filters.favorite}
-                favoriteCount={data?.library_counts?.favorites ?? 0}
-                onToggleFavorite={() => applyFilters({ favorite: !filters.favorite })}
               />
             </div>
           </Layout.Sider>

@@ -1112,43 +1112,104 @@ const defaultBoundPromptTemplate = `当前对话明确绑定到提示词 id={{pr
 const (
 	defaultConversationRetentionDays  = 90
 	defaultMaxMessagesPerConversation = 200
+	defaultGeneralSuggestions         = "帮我创建一个代码审查提示词，包含 language 和 code 两个变量\n列出我最近更新过的提示词"
+	defaultBoundSuggestions           = "优化这条提示词的表达，使它更清晰\n把角色、规则和输出格式补全到用户提示词\n精简用户提示词但保留关键要求"
+	maxChatSuggestionLines            = 20
+	maxChatSuggestionLength           = 200
 )
+
+// splitChatSuggestions 把按行存储的快捷提示词拆成数组（去空白行与首尾空白）。
+func splitChatSuggestions(raw string) []string {
+	out := []string{}
+	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+// parseChatSuggestions 解析快捷提示词配置：接受字符串数组或按行分隔的文本。
+func parseChatSuggestions(value any, field string) ([]string, error) {
+	var rawLines []string
+	switch typed := value.(type) {
+	case []any:
+		for _, item := range typed {
+			line, ok := item.(string)
+			if !ok {
+				return nil, invalidBody(map[string]any{"path": field, "message": "快捷提示词列表只能包含字符串"})
+			}
+			rawLines = append(rawLines, line)
+		}
+	case []string:
+		rawLines = typed
+	case string:
+		rawLines = strings.Split(strings.ReplaceAll(typed, "\r\n", "\n"), "\n")
+	default:
+		return nil, invalidBody(map[string]any{"path": field, "message": "快捷提示词必须是字符串数组或按行分隔的文本"})
+	}
+	out := []string{}
+	for _, line := range rawLines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if len([]rune(trimmed)) > maxChatSuggestionLength {
+			return nil, invalidBody(map[string]any{"path": field, "message": fmt.Sprintf("每条快捷提示词最多 %d 个字", maxChatSuggestionLength)})
+		}
+		out = append(out, trimmed)
+	}
+	if len(out) > maxChatSuggestionLines {
+		return nil, invalidBody(map[string]any{"path": field, "message": fmt.Sprintf("快捷提示词最多保存 %d 条", maxChatSuggestionLines)})
+	}
+	return out, nil
+}
 
 type assistantSettings struct {
 	SystemPrompt               string
 	BoundPromptTemplate        string
+	GeneralSuggestions         string
+	BoundSuggestions           string
 	ConversationRetentionDays  int
 	MaxMessagesPerConversation int
 	UpdatedAt                  string
 }
 
 type AssistantSettingsView struct {
-	SystemPrompt                      string `json:"system_prompt"`
-	BoundPromptTemplate               string `json:"bound_prompt_template"`
-	DefaultSystemPrompt               string `json:"default_system_prompt"`
-	DefaultBoundPromptTemplate        string `json:"default_bound_prompt_template"`
-	ConversationRetentionDays         int    `json:"conversation_retention_days"`
-	MaxMessagesPerConversation        int    `json:"max_messages_per_conversation"`
-	DefaultConversationRetentionDays  int    `json:"default_conversation_retention_days"`
-	DefaultMaxMessagesPerConversation int    `json:"default_max_messages_per_conversation"`
-	UpdatedAt                         string `json:"updated_at"`
+	SystemPrompt                      string   `json:"system_prompt"`
+	BoundPromptTemplate               string   `json:"bound_prompt_template"`
+	GeneralSuggestions                []string `json:"general_suggestions"`
+	BoundSuggestions                  []string `json:"bound_suggestions"`
+	DefaultSystemPrompt               string   `json:"default_system_prompt"`
+	DefaultBoundPromptTemplate        string   `json:"default_bound_prompt_template"`
+	DefaultGeneralSuggestions         []string `json:"default_general_suggestions"`
+	DefaultBoundSuggestions           []string `json:"default_bound_suggestions"`
+	ConversationRetentionDays         int      `json:"conversation_retention_days"`
+	MaxMessagesPerConversation        int      `json:"max_messages_per_conversation"`
+	DefaultConversationRetentionDays  int      `json:"default_conversation_retention_days"`
+	DefaultMaxMessagesPerConversation int      `json:"default_max_messages_per_conversation"`
+	UpdatedAt                         string   `json:"updated_at"`
 }
 
 func (a *App) getAssistantSettings() assistantSettings {
 	settings := assistantSettings{
 		SystemPrompt:               defaultAssistantSystemPrompt,
 		BoundPromptTemplate:        defaultBoundPromptTemplate,
+		GeneralSuggestions:         defaultGeneralSuggestions,
+		BoundSuggestions:           defaultBoundSuggestions,
 		ConversationRetentionDays:  defaultConversationRetentionDays,
 		MaxMessagesPerConversation: defaultMaxMessagesPerConversation,
 	}
-	var prompt, bound, updated string
+	var prompt, bound, generalSuggestions, boundSuggestions, updated string
 	var retention, maxMessages int
-	if err := a.db.QueryRow(`SELECT system_prompt, bound_prompt_template, conversation_retention_days, max_messages_per_conversation, updated_at FROM ai_assistant_settings WHERE id = 1`).
-		Scan(&prompt, &bound, &retention, &maxMessages, &updated); err == nil {
+	if err := a.db.QueryRow(`SELECT system_prompt, bound_prompt_template, general_suggestions, bound_suggestions, conversation_retention_days, max_messages_per_conversation, updated_at FROM ai_assistant_settings WHERE id = 1`).
+		Scan(&prompt, &bound, &generalSuggestions, &boundSuggestions, &retention, &maxMessages, &updated); err == nil {
 		if strings.TrimSpace(prompt) != "" {
 			settings.SystemPrompt = prompt
 		}
 		settings.BoundPromptTemplate = bound
+		settings.GeneralSuggestions = generalSuggestions
+		settings.BoundSuggestions = boundSuggestions
 		if retention >= 0 {
 			settings.ConversationRetentionDays = retention
 		}
@@ -1164,7 +1225,11 @@ func (a *App) assistantSettingsView() AssistantSettingsView {
 	s := a.getAssistantSettings()
 	return AssistantSettingsView{
 		SystemPrompt: s.SystemPrompt, BoundPromptTemplate: s.BoundPromptTemplate,
+		GeneralSuggestions:  splitChatSuggestions(s.GeneralSuggestions),
+		BoundSuggestions:    splitChatSuggestions(s.BoundSuggestions),
 		DefaultSystemPrompt: defaultAssistantSystemPrompt, DefaultBoundPromptTemplate: defaultBoundPromptTemplate,
+		DefaultGeneralSuggestions: splitChatSuggestions(defaultGeneralSuggestions),
+		DefaultBoundSuggestions:   splitChatSuggestions(defaultBoundSuggestions),
 		ConversationRetentionDays: s.ConversationRetentionDays, MaxMessagesPerConversation: s.MaxMessagesPerConversation,
 		DefaultConversationRetentionDays:  defaultConversationRetentionDays,
 		DefaultMaxMessagesPerConversation: defaultMaxMessagesPerConversation,
@@ -1196,6 +1261,8 @@ func (a *App) saveAssistantSettings(body map[string]any) (AssistantSettingsView,
 	cur := a.getAssistantSettings()
 	systemPrompt := cur.SystemPrompt
 	boundTemplate := cur.BoundPromptTemplate
+	generalSuggestions := cur.GeneralSuggestions
+	boundSuggestions := cur.BoundSuggestions
 	retentionDays := cur.ConversationRetentionDays
 	maxMessages := cur.MaxMessagesPerConversation
 	if v, ok := body["conversation_retention_days"]; ok {
@@ -1229,14 +1296,30 @@ func (a *App) saveAssistantSettings(body map[string]any) (AssistantSettingsView,
 		}
 		boundTemplate = strings.TrimSpace(s)
 	}
+	if v, ok := body["general_suggestions"]; ok {
+		lines, err := parseChatSuggestions(v, "general_suggestions")
+		if err != nil {
+			return AssistantSettingsView{}, err
+		}
+		generalSuggestions = strings.Join(lines, "\n")
+	}
+	if v, ok := body["bound_suggestions"]; ok {
+		lines, err := parseChatSuggestions(v, "bound_suggestions")
+		if err != nil {
+			return AssistantSettingsView{}, err
+		}
+		boundSuggestions = strings.Join(lines, "\n")
+	}
 	now := nowIso()
-	_, err := a.db.Exec(`INSERT INTO ai_assistant_settings (id, system_prompt, bound_prompt_template, conversation_retention_days, max_messages_per_conversation, updated_at)
-		VALUES (1, ?, ?, ?, ?, ?)
+	_, err := a.db.Exec(`INSERT INTO ai_assistant_settings (id, system_prompt, bound_prompt_template, general_suggestions, bound_suggestions, conversation_retention_days, max_messages_per_conversation, updated_at)
+		VALUES (1, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET system_prompt=excluded.system_prompt,
 		bound_prompt_template=excluded.bound_prompt_template,
+		general_suggestions=excluded.general_suggestions,
+		bound_suggestions=excluded.bound_suggestions,
 		conversation_retention_days=excluded.conversation_retention_days,
 		max_messages_per_conversation=excluded.max_messages_per_conversation, updated_at=excluded.updated_at`,
-		systemPrompt, boundTemplate, retentionDays, maxMessages, now)
+		systemPrompt, boundTemplate, generalSuggestions, boundSuggestions, retentionDays, maxMessages, now)
 	if err != nil {
 		return AssistantSettingsView{}, err
 	}

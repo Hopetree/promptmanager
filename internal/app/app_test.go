@@ -576,6 +576,9 @@ func TestAssistantSettingsManagedInDatabase(t *testing.T) {
 	if code != 200 || view["system_prompt"] == "" || view["bound_prompt_template"] == "" || view["default_system_prompt"] == "" {
 		t.Fatalf("defaults missing: %d %s", code, raw)
 	}
+	if len(view["general_suggestions"].([]any)) < 1 || len(view["bound_suggestions"].([]any)) < 1 {
+		t.Fatalf("default chat suggestions missing: %s", raw)
+	}
 	// Custom values persist and can be read back.
 	code, saved, raw := apiJSON(t, srv.Config.Handler, "PUT", "/api/llm/assistant-settings", cookie, "", map[string]any{
 		"system_prompt":         "CUSTOM GLOBAL RULE: keep user_prompt self-contained",
@@ -583,6 +586,43 @@ func TestAssistantSettingsManagedInDatabase(t *testing.T) {
 	})
 	if code != 200 || saved["system_prompt"] != "CUSTOM GLOBAL RULE: keep user_prompt self-contained" {
 		t.Fatalf("save assistant settings: %d %s", code, raw)
+	}
+	// Chat suggestion lists are configurable, trimmed, can be cleared, and survive partial updates.
+	code, sugSaved, raw := apiJSON(t, srv.Config.Handler, "PUT", "/api/llm/assistant-settings", cookie, "", map[string]any{
+		"general_suggestions": []string{"  通用一  ", "", "通用二"},
+		"bound_suggestions":   []string{"修改一", "修改二", "修改三", "修改四"},
+	})
+	if code != 200 {
+		t.Fatalf("save suggestions: %d %s", code, raw)
+	}
+	gen := sugSaved["general_suggestions"].([]any)
+	bound := sugSaved["bound_suggestions"].([]any)
+	if len(gen) != 2 || gen[0] != "通用一" || len(bound) != 4 || bound[2] != "修改三" {
+		t.Fatalf("suggestions not saved correctly: %s", raw)
+	}
+	code, partialSaved, raw := apiJSON(t, srv.Config.Handler, "PUT", "/api/llm/assistant-settings", cookie, "", map[string]any{
+		"conversation_retention_days": 30,
+	})
+	if code != 200 || len(partialSaved["general_suggestions"].([]any)) != 2 || len(partialSaved["bound_suggestions"].([]any)) != 4 {
+		t.Fatalf("partial update lost suggestions: %d %s", code, raw)
+	}
+	code, cleared, raw := apiJSON(t, srv.Config.Handler, "PUT", "/api/llm/assistant-settings", cookie, "", map[string]any{
+		"general_suggestions": []string{},
+	})
+	if code != 200 || len(cleared["general_suggestions"].([]any)) != 0 || len(cleared["bound_suggestions"].([]any)) != 4 {
+		t.Fatalf("clear suggestions failed: %d %s", code, raw)
+	}
+	code, _, _ = apiJSON(t, srv.Config.Handler, "PUT", "/api/llm/assistant-settings", cookie, "", map[string]any{
+		"general_suggestions": 123,
+	})
+	if code != 400 {
+		t.Fatalf("non-array suggestions should be rejected, got %d", code)
+	}
+	code, _, _ = apiJSON(t, srv.Config.Handler, "PUT", "/api/llm/assistant-settings", cookie, "", map[string]any{
+		"general_suggestions": []string{strings.Repeat("长", 201)},
+	})
+	if code != 400 {
+		t.Fatalf("overlong suggestion should be rejected, got %d", code)
 	}
 	// Empty global prompt is rejected.
 	code, _, _ = apiJSON(t, srv.Config.Handler, "PUT", "/api/llm/assistant-settings", cookie, "", map[string]any{"system_prompt": "   "})

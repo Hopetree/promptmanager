@@ -3049,8 +3049,8 @@ html[data-pm-theme='dark'] .pm-sidebar-foot .pm-online { background: transparent
 /* ---------- 列表卡片与工具栏 ---------- */
 .pm-split { gap: 14px !important; }
 .pm-split-list, .pm-split-detail {
-  height: calc(100vh - 98px) !important;
-  max-height: calc(100vh - 98px) !important;
+  height: calc(100vh - 152px) !important;
+  max-height: calc(100vh - 152px) !important;
 }
 .pm-split-list { background: rgba(255, 255, 255, 0.86) !important; backdrop-filter: blur(14px); border: 1px solid rgba(255, 255, 255, 0.95) !important; border-radius: 20px !important; box-shadow: var(--pm-shadow) !important; }
 html[data-pm-theme='dark'] .pm-split-list, html[data-pm-theme='dark'] .pm-split-detail {
@@ -4319,3 +4319,264 @@ html[data-pm-theme='dark'] .pm-table-dense .ant-table { background: var(--pm-sur
 @media (max-width: 640px) {
   .pm-use-grid { grid-template-columns: 1fr; }
 }
+
+
+/* ---------- AI 会话管理：卡片列表头部留白 & 关联提示词截断 ---------- */
+.pm-conv-list-card .ant-card-head {
+  min-height: 58px;
+  padding: 10px 16px;
+  align-items: center;
+}
+.pm-conv-list-card .ant-card-head-wrapper {
+  align-items: center;
+  row-gap: 10px;
+}
+.pm-conv-list-card .ant-card-extra { padding: 2px 0; }
+.pm-conv-list-card .ant-card-extra .ant-space { align-items: center; row-gap: 8px !important; }
+.pm-conv-prompt-col { overflow: hidden; }
+.pm-conv-prompt-cell {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+.pm-conv-prompt-tag.ant-tag {
+  display: inline-block;
+  max-width: 100%;
+  margin-inline-end: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.pm-conv-plain-tag.ant-tag { margin-inline-end: 0; }
+@media (max-width: 720px) {
+  .pm-conv-list-card .ant-card-head { padding: 12px; }
+}
+
+
+/* ---------- 详情面板：内容区滚动，操作条始终固定在底部可见 ---------- */
+.pm-split-detail { overflow: hidden !important; }
+.pm-split-detail > .ant-card-body {
+  padding: 0 !important;
+  height: 100% !important;
+  display: flex !important;
+  flex-direction: column;
+  overflow: hidden;
+}
+.pm-detail-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  gap: 0 !important;
+}
+.pm-detail-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-right: 2px;
+}
+.pm-split-detail .pm-detail-scroll { padding: 26px 34px 18px; }
+.pm-detail-actions {
+  position: static !important;
+  flex: 0 0 auto;
+  margin-top: 0 !important;
+  background: var(--pm-surface-1) !important;
+  border-top: 1px solid var(--pm-hairline) !important;
+}
+.pm-split-detail .pm-detail-actions { padding: 12px 34px 14px !important; }
+.ant-modal .pm-detail-panel { max-width: none !important; flex: 1 1 auto; min-height: 0; }
+.ant-modal .pm-detail-scroll { padding-right: 4px; }
+.ant-modal .pm-detail-actions { padding: 12px 0 0 !important; }
+.ant-drawer .pm-detail-panel { height: 100%; max-width: none !important; }
+.ant-drawer .pm-detail-actions { padding: 12px 0 6px !important; }
+
+@media (max-width: 900px) {
+  .pm-split-detail { height: auto !important; max-height: none !important; overflow: visible !important; }
+  .pm-split-detail > .ant-card-body { height: auto !important; overflow: visible; }
+  .pm-split-detail .pm-detail-scroll { overflow: visible; padding: 14px 4px 0; }
+  .pm-split-detail .pm-detail-actions {
+    position: sticky !important;
+    bottom: 0;
+    z-index: 6;
+    padding: 12px 4px 14px !important;
+    background: linear-gradient(to top, var(--pm-surface-1) 78%, transparent) !important;
+  }
+}
+
+
+/* 中等桌面宽度工具栏换行后，分栏卡片高度同步收缩，避免底部操作条超出视口 */
+@media (min-width: 901px) and (max-width: 1180px) {
+  .pm-split-list, .pm-split-detail {
+    height: calc(100vh - 196px) !important;
+    max-height: calc(100vh - 196px) !important;
+  }
+}
+@media (max-width: 900px) {
+  .pm-split-list { height: auto !important; max-height: 52vh !important; }
+}
+
+
+/* ---------- 左侧栏：固定高度内局部滚动 + 细滚动条 + 名称完整显示 ---------- */
+.pm-sidebar-sticky { overflow: hidden !important; padding-right: 10px !important; }
+.pm-sidebar-layout {
+  height: 100%;
+  min-height: 0;
+}
+.pm-sidebar-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 2px 6px 4px 2px;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--pm-ink-subtle) 34%, transparent) transparent;
+}
+.pm-sidebar-scroll::-webkit-scrollbar { width: 6px; }
+.pm-sidebar-scroll::-webkit-scrollbar-track { background: transparent; margin: 4px 0; }
+.pm-sidebar-scroll::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--pm-ink-subtle) 30%, transparent);
+  border-radius: 999px;
+}
+.pm-sidebar-scroll:hover::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--pm-ink-subtle) 48%, transparent);
+}
+.pm-sidebar-foot { flex: 0 0 auto; margin-top: 0 !important; }
+.pm-sidebar-section-count {
+  font-family: var(--pm-font-mono);
+  font-size: 9.5px;
+  color: var(--pm-ink-subtle);
+  background: var(--pm-surface-2);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+.pm-tag-toggle {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  padding: 3px 6px;
+  margin-left: -2px;
+  border-radius: 7px;
+  color: var(--pm-primary);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.pm-tag-toggle:hover { background: var(--pm-primary-soft); }
+.pm-tag-toggle .anticon { font-size: 9px; }
+.pm-sidebar-sticky .pm-folder-row,
+.pm-drawer .pm-folder-row {
+  gap: 4px !important;
+  padding: 0 6px 0 calc(8px + var(--pm-folder-indent, 0px)) !important;
+}
+.pm-sidebar-sticky .pm-folder-row .pm-drag-handle,
+.pm-drawer .pm-folder-row .pm-drag-handle {
+  width: 0 !important;
+  min-width: 0 !important;
+  padding: 0 !important;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: width 0.15s ease, opacity 0.15s ease;
+}
+.pm-sidebar-sticky .pm-folder-row:hover .pm-drag-handle,
+.pm-sidebar-sticky .pm-folder-row:focus-within .pm-drag-handle,
+.pm-drawer .pm-folder-row:hover .pm-drag-handle,
+.pm-drawer .pm-folder-row:focus-within .pm-drag-handle {
+  width: 20px !important;
+  min-width: 20px !important;
+  opacity: 1;
+  pointer-events: auto;
+}
+.pm-sidebar-sticky .pm-folder-caret.ant-btn,
+.pm-drawer .pm-folder-caret.ant-btn { width: 18px; min-width: 18px; height: 20px; }
+.pm-sidebar-sticky .pm-folder-row .pm-folder-count,
+.pm-drawer .pm-folder-row .pm-folder-count { padding: 1px 5px; }
+
+
+/* 侧栏顶部：移除收藏入口后收紧简介与文件夹之间的间隙 */
+.pm-sidebar-sticky .pm-sidebar-layout,
+.pm-drawer .pm-sidebar-layout { gap: 4px !important; }
+.pm-sidebar-sticky .pm-sidebar-intro,
+.pm-drawer .pm-sidebar-intro { padding: 2px 6px 0 !important; }
+.pm-sidebar-scroll { padding-top: 0 !important; }
+
+
+/* 侧栏底部：版本与快捷键统一居中，视觉对齐 */
+.pm-sidebar-foot {
+  align-items: center !important;
+  gap: 7px !important;
+  padding: 12px 4px 2px !important;
+  white-space: normal !important;
+  text-align: center;
+}
+.pm-sidebar-foot .pm-online.pm-version {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+  width: auto;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--pm-surface-2);
+  color: var(--pm-ink-muted);
+  font-family: var(--pm-font-mono);
+  font-size: 9.5px;
+  font-weight: 550;
+  letter-spacing: 0.02em;
+  line-height: 1.7;
+}
+.pm-sidebar-shortcut {
+  width: 100%;
+  text-align: center;
+  font-size: 10px;
+  line-height: 1.9;
+  color: var(--pm-ink-subtle);
+}
+.pm-sidebar-shortcut kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  margin: 0 1px;
+  border: 1px solid var(--pm-hairline);
+  border-radius: 5px;
+  background: var(--pm-surface-2);
+  color: var(--pm-ink-muted);
+  font-family: var(--pm-font-mono);
+  font-size: 9px;
+  line-height: 1;
+  vertical-align: middle;
+  box-sizing: border-box;
+}
+
+
+/* AI 回复 Markdown 排版（沿用 .pm-markdown 基础样式，压缩到聊天气泡尺度） */
+.pm-chat-ai-markdown { white-space: normal; }
+.pm-chat-ai-markdown > :first-child { margin-top: 0; }
+.pm-chat-ai-markdown > :last-child { margin-bottom: 0; }
+.pm-chat-ai-markdown h1 { margin: 12px 0 6px; padding-bottom: 4px; font-size: 17px; }
+.pm-chat-ai-markdown h2 { margin: 12px 0 6px; padding-bottom: 3px; font-size: 15px; }
+.pm-chat-ai-markdown h3 { margin: 10px 0 4px; font-size: 14px; }
+.pm-chat-ai-markdown h4 { margin: 9px 0 4px; font-size: 13px; }
+.pm-chat-ai-markdown p { margin: 0 0 8px; }
+.pm-chat-ai-markdown ul,
+.pm-chat-ai-markdown ol { margin: 0 0 8px; padding-left: 20px; }
+.pm-chat-ai-markdown li + li { margin-top: 3px; }
+.pm-chat-ai-markdown pre { margin: 0 0 8px; padding: 10px 12px; border-radius: 10px; }
+.pm-chat-ai-markdown table { margin: 0 0 8px; font-size: 11.5px; }
+.pm-chat-ai-markdown blockquote { margin: 0 0 8px; padding: 6px 10px; }

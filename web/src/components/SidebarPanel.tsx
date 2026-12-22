@@ -1,5 +1,5 @@
 import { Flex } from 'antd';
-import { InboxOutlined, StarFilled } from '@ant-design/icons';
+import { InboxOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import type { Folder, Tag as PromptTag } from '../types';
@@ -19,13 +19,10 @@ interface SidebarPanelProps {
   onUnauthorized: () => void;
   /** FR-70：同一父级下的文件夹拖拽重排 */
   onReorderFolders: (parentId: number | null, ids: number[]) => void;
-  favoriteOnly?: boolean;
-  favoriteCount?: number;
-  onToggleFavorite?: () => void;
 }
 
 /**
- * 左侧栏（Lumen）：工作区简介 + 我的收藏入口 + 文件夹 + 标签胶囊云 + 底部状态与快捷键。
+ * 左侧栏（Lumen）：工作区简介 + 文件夹 + 标签胶囊云 + 底部状态与快捷键（收藏筛选在顶部工具栏）。
  * 文件夹 = 筛选 + 就地增删改；标签 = 胶囊云筛选；侧栏锚点仍是 `pm-sidebar`。
  */
 export default function SidebarPanel({
@@ -39,9 +36,6 @@ export default function SidebarPanel({
   onChanged,
   onUnauthorized,
   onReorderFolders,
-  favoriteOnly = false,
-  favoriteCount = 0,
-  onToggleFavorite,
 }: SidebarPanelProps) {
   const [version, setVersion] = useState<string | null>(null);
 
@@ -59,7 +53,7 @@ export default function SidebarPanel({
   }, []);
 
   return (
-    <Flex data-testid="pm-sidebar" vertical gap={12}>
+    <Flex data-testid="pm-sidebar" vertical gap={12} className="pm-sidebar-layout">
       <div className="pm-sidebar-intro">
         <div className="pm-sidebar-intro-icon">
           <InboxOutlined />
@@ -69,28 +63,18 @@ export default function SidebarPanel({
           <div className="pm-sidebar-intro-sub">{folders.length} 个文件夹</div>
         </div>
       </div>
-      {onToggleFavorite !== undefined && (
-        <button
-          type="button"
-          className={`pm-side-fav ${favoriteOnly ? 'is-active' : ''}`}
-          onClick={onToggleFavorite}
-          aria-pressed={favoriteOnly}
-        >
-          <StarFilled />
-          <span>我的收藏</span>
-          <span className="pm-side-fav-count">{favoriteCount}</span>
-        </button>
-      )}
-      <FolderPanel
-        folders={folders}
-        counts={folderCounts}
-        selected={selectedFolderId}
-        onSelect={onSelectFolder}
-        onChanged={onChanged}
-        onUnauthorized={onUnauthorized}
-        onReorder={onReorderFolders}
-      />
-      <TagPanel tags={tags} selected={selectedTag} onSelect={onSelectTag} />
+      <div className="pm-sidebar-scroll" data-testid="pm-sidebar-scroll">
+        <FolderPanel
+          folders={folders}
+          counts={folderCounts}
+          selected={selectedFolderId}
+          onSelect={onSelectFolder}
+          onChanged={onChanged}
+          onUnauthorized={onUnauthorized}
+          onReorder={onReorderFolders}
+        />
+        <TagPanel tags={tags} selected={selectedTag} onSelect={onSelectTag} />
+      </div>
       <div className="pm-sidebar-foot">
         <span className="pm-online pm-version" title="当前版本">
           版本 {version === null ? '…' : `v${version}`}

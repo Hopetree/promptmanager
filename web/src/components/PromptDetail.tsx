@@ -164,6 +164,7 @@ export function PromptDetailPanel({
       data-testid="pm-detail"
       className="pm-detail-panel"
     >
+      <div className="pm-detail-scroll">
       <div className="pm-detail-topline">
         <div className="pm-detail-crumb">
           提示词库 <span>/</span> <b>{folderName}</b>
@@ -341,6 +342,7 @@ export function PromptDetailPanel({
           />
         </Suspense>
       </div>
+      </div>
 
       <Flex data-testid="pm-detail-actions" className="pm-detail-actions" align="center" gap={8} wrap>
         <Button
@@ -440,7 +442,14 @@ export default function PromptDetail({
 
   if (isMobile) {
     return (
-      <Drawer open placement="right" width="100%" onClose={onClose} title="详情" styles={{ body: { padding: 12 } }}>
+      <Drawer
+        open
+        placement="right"
+        width="100%"
+        onClose={onClose}
+        title="详情"
+        styles={{ body: { padding: 12, overflow: 'hidden', display: 'flex', flexDirection: 'column' } }}
+      >
         {panel}
       </Drawer>
     );
@@ -452,7 +461,15 @@ export default function PromptDetail({
       onCancel={onClose}
       footer={null}
       width={920}
-      styles={{ body: { maxHeight: '72vh', overflow: 'auto' } }}
+      styles={{
+        body: {
+          padding: '18px 24px 16px',
+          maxHeight: '72vh',
+          overflow: 'hidden',
+          display: 'flex',
+          flexDirection: 'column',
+        },
+      }}
       title={`${prompt.title === '' ? '(无标题)' : prompt.title} · 详情`}
     >
       {panel}

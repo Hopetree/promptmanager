@@ -316,8 +316,12 @@ export interface LLMMessage {
 export interface AssistantSettingsView {
   system_prompt: string;
   bound_prompt_template: string;
+  general_suggestions: string[];
+  bound_suggestions: string[];
   default_system_prompt: string;
   default_bound_prompt_template: string;
+  default_general_suggestions: string[];
+  default_bound_suggestions: string[];
   conversation_retention_days: number;
   max_messages_per_conversation: number;
   default_conversation_retention_days: number;

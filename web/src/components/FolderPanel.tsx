@@ -301,7 +301,7 @@ export default function FolderPanel({
                 style={{
                   ...context.style,
                   display: visible ? 'flex' : 'none',
-                  ['--pm-folder-indent' as string]: `${String(depth * 17)}px`,
+                  ['--pm-folder-indent' as string]: `${String(depth * 14)}px`,
                   minWidth: 0,
                 }}
                 onClick={() => onSelect(active ? null : folder.id)}

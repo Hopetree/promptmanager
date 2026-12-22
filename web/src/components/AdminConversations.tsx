@@ -14,6 +14,7 @@ import {
   Statistic,
   Table,
   Tag,
+  Tooltip,
   Typography,
 } from 'antd';
 import type { TableProps } from 'antd';
@@ -226,15 +227,23 @@ export default function ConversationManagementPanel({ onUnauthorized }: Conversa
     {
       title: '关联提示词',
       key: 'prompt',
-      width: 190,
-      render: (_value, item) =>
-        item.prompt_id === null || item.prompt_id === undefined ? (
-          <Tag>通用</Tag>
-        ) : (
-          <Tag color="blue">
-            #{item.prompt_id} {item.prompt_title ?? '（已删除）'}
-          </Tag>
-        ),
+      width: 210,
+      className: 'pm-conv-prompt-col',
+      render: (_value, item) => {
+        if (item.prompt_id === null || item.prompt_id === undefined) {
+          return <Tag className="pm-conv-plain-tag">通用</Tag>;
+        }
+        const promptLabel = `#${String(item.prompt_id)} ${item.prompt_title ?? '（已删除）'}`;
+        return (
+          <Tooltip title={promptLabel}>
+            <span className="pm-conv-prompt-cell">
+              <Tag color="blue" className="pm-conv-prompt-tag">
+                {promptLabel}
+              </Tag>
+            </span>
+          </Tooltip>
+        );
+      },
     },
     {
       title: '消息数',
@@ -334,6 +343,7 @@ export default function ConversationManagementPanel({ onUnauthorized }: Conversa
 
       <Card
         size="small"
+        className="pm-conv-list-card"
         title={
           filtered.length === conversations.length
             ? '会话列表'

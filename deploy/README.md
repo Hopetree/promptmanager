@@ -41,11 +41,11 @@ curl -s http://127.0.0.1:8767/healthz
 ## 容器
 
 ```bash
-docker build -t promptmanager:2.3.0 .
+docker build -t promptmanager:2.4.0 .
 sudo mkdir -p /var/log/promptmanager/app && sudo chown -R 65532:65532 /var/log/promptmanager/app
 docker run -d --name promptmanager -p 8767:8767 \
   -v /data/promptmanager:/data -v /var/log/promptmanager/app:/var/log/promptmanager \
-  -e LOG_FILE=/var/log/promptmanager/promptmanager.log promptmanager:2.3.0
+  -e LOG_FILE=/var/log/promptmanager/promptmanager.log promptmanager:2.4.0
 printf '%s\n' '你的强口令' | docker exec -i promptmanager /app/promptmanager user set-password --username admin
 ```
 

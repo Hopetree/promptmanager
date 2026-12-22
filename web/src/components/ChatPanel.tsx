@@ -29,6 +29,7 @@ import {
 import type { CSSProperties } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, describeError, streamSSE } from '../api';
+import '../styles/markdown.css';
 import type {
   LLMConversation,
   LLMMessage,
@@ -67,6 +68,17 @@ interface ChatPanelProps {
   onClose?: () => void;
 }
 
+const MAX_CHAT_SUGGESTIONS = 5;
+const DEFAULT_GENERAL_SUGGESTIONS = [
+  '帮我创建一个代码审查提示词，包含 language 和 code 两个变量',
+  '列出我最近更新过的提示词',
+];
+const DEFAULT_BOUND_SUGGESTIONS = [
+  '优化这条提示词的表达，使它更清晰',
+  '把角色、规则和输出格式补全到用户提示词',
+  '精简用户提示词但保留关键要求',
+];
+
 const CODE_BLOCK_STYLE: CSSProperties = {
   margin: 0,
   padding: 8,
@@ -83,6 +95,48 @@ const CODE_BLOCK_STYLE: CSSProperties = {
   maxWidth: '100%',
   boxSizing: 'border-box',
 };
+
+/**
+ * AI 回复 Markdown 渲染：复用服务端 /api/render/markdown（净化 + 代码高亮），
+ * 流式输出时保留上一版 HTML，避免闪烁；首次返回前退化为纯文本。
+ */
+function ChatMarkdown({ text, streaming }: { text: string; streaming: boolean }) {
+  const [html, setHtml] = useState('');
+  useEffect(() => {
+    if (text.trim() === '') {
+      setHtml('');
+      return;
+    }
+    let alive = true;
+    const timer = window.setTimeout(
+      () => {
+        void api
+          .renderMarkdown(text)
+          .then((response) => {
+            if (alive) setHtml(response.html);
+          })
+          .catch(() => {
+            if (alive) setHtml('');
+          });
+      },
+      streaming ? 260 : 0,
+    );
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [text, streaming]);
+  if (html === '') {
+    return <div className="pm-chat-ai-text">{text}</div>;
+  }
+  return (
+    <div
+      className="pm-chat-ai-text pm-chat-ai-markdown pm-markdown"
+      data-testid="pm-chat-markdown"
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+}
 
 const READ_ONLY_TOOLS = new Set([
   'prompt_search',
@@ -219,6 +273,8 @@ export default function ChatPanel({
   const [models, setModels] = useState<LLMModelView[]>([]);
   const [defaultModelId, setDefaultModelId] = useState<number | null>(null);
   const [selectedModelId, setSelectedModelId] = useState<number | null>(null);
+  const [generalSuggestions, setGeneralSuggestions] = useState<string[]>(DEFAULT_GENERAL_SUGGESTIONS);
+  const [boundSuggestions, setBoundSuggestions] = useState<string[]>(DEFAULT_BOUND_SUGGESTIONS);
   const [temperature, setTemperature] = useState(0.2);
   const [tempSettings, setTempSettings] = useState<LLMTemperatureSettingsView>({
     default_temperature: 0.2,
@@ -286,7 +342,15 @@ export default function ChatPanel({
   useEffect(() => {
     void (async () => {
       try {
-        const [result, tempView] = await Promise.all([api.llmModels(), api.llmTemperatureSettings()]);
+        const [result, tempView, assistantView] = await Promise.all([
+          api.llmModels(),
+          api.llmTemperatureSettings(),
+          api.assistantSettings().catch(() => null),
+        ]);
+        if (assistantView !== null) {
+          setGeneralSuggestions(assistantView.general_suggestions);
+          setBoundSuggestions(assistantView.bound_suggestions);
+        }
         setTempSettings(tempView);
         const clampTemp = (v: number): number =>
           Math.min(tempView.max_temperature, Math.max(tempView.min_temperature, v));
@@ -542,10 +606,11 @@ export default function ChatPanel({
     }
   };
 
-  const suggestions =
-    promptId === undefined
-      ? ['帮我创建一个代码审查提示词，包含 language 和 code 两个变量', '列出我最近更新过的提示词']
-      : ['优化这条提示词的表达，使它更清晰', '把角色、规则和输出格式补全到用户提示词', '精简用户提示词但保留关键要求', '给这条提示词添加合适的标签'];
+  const configuredSuggestions = promptId === undefined ? generalSuggestions : boundSuggestions;
+  const suggestions = configuredSuggestions
+    .map((item) => item.trim())
+    .filter((item) => item !== '')
+    .slice(0, MAX_CHAT_SUGGESTIONS);
 
   const fillHeight = height === undefined;
   const currentModel =
@@ -739,16 +804,26 @@ export default function ChatPanel({
             </Typography.Text>
             <Typography.Text type="secondary" style={{ fontSize: 12, textAlign: 'center' }}>
               {promptId === undefined
-                ? '例如：「帮我新建一个代码审查提示词，包含语言和代码两个变量」'
+                ? suggestions.length > 0
+                  ? '描述你想创建或修改的提示词，也可以点击下方快捷提示词开始'
+                  : '描述你想创建或修改的提示词'
                 : '无需说明是哪一条：当前对话已绑定到这条提示词，直接说修改要求即可。'}
             </Typography.Text>
-            <Flex gap={6} wrap justify="center" className="pm-suggestion-chips">
-              {suggestions.map((text) => (
-                <Button key={text} size="small" className="pm-suggestion-chip" onClick={() => setInput(text)}>
-                  {text}
-                </Button>
-              ))}
-            </Flex>
+            {suggestions.length > 0 && (
+              <Flex gap={6} wrap justify="center" className="pm-suggestion-chips">
+                {suggestions.map((text) => (
+                  <Button
+                    key={text}
+                    size="small"
+                    className="pm-suggestion-chip"
+                    data-testid="pm-suggestion-chip"
+                    onClick={() => setInput(text)}
+                  >
+                    {text}
+                  </Button>
+                ))}
+              </Flex>
+            )}
           </Flex>
         ) : (
           <Flex vertical gap={14} style={{ minWidth: 0, maxWidth: '100%' }}>
@@ -773,7 +848,7 @@ export default function ChatPanel({
                     {thinking ? (
                       <div className="pm-chat-thinking">思考中…</div>
                     ) : (
-                      <div className="pm-chat-ai-text">{item.text}</div>
+                      <ChatMarkdown text={item.text} streaming={item.closed !== true && streaming} />
                     )}
                   </div>
                 );

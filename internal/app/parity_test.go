@@ -455,8 +455,8 @@ func TestMigration019UpdatesDefaultsAndPreservesCustom(t *testing.T) {
 	if err != nil {
 		t.Fatalf("migrate 019: %v", err)
 	}
-	if a.schemaV != 22 {
-		t.Fatalf("schemaV = %d, want 22", a.schemaV)
+	if a.schemaV != 23 {
+		t.Fatalf("schemaV = %d, want 23", a.schemaV)
 	}
 	settings := a.getAssistantSettings()
 	if settings.SystemPrompt != defaultAssistantSystemPrompt || settings.BoundPromptTemplate != defaultBoundPromptTemplate {
