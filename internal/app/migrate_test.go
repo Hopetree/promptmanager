@@ -76,8 +76,8 @@ func assertMigratedToLatest(t *testing.T, dir string, db *sql.DB) {
 	if err := db.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&maxV); err != nil {
 		t.Fatal(err)
 	}
-	if maxV != 23 {
-		t.Fatalf("max migration version = %d, want 23", maxV)
+	if maxV != 24 {
+		t.Fatalf("max migration version = %d, want 24", maxV)
 	}
 	files, err := loadMigrationFiles()
 	if err != nil {
@@ -164,7 +164,7 @@ func TestMigrationFreshAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fresh migrate: %v", err)
 	}
-	if a.schemaV != 23 {
+	if a.schemaV != 24 {
 		t.Fatalf("schemaV = %d", a.schemaV)
 	}
 	assertMigratedToLatest(t, dir, a.db)
@@ -174,13 +174,13 @@ func TestMigrationFreshAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second start migrate: %v", err)
 	}
-	if a2.schemaV != 23 {
+	if a2.schemaV != 24 {
 		t.Fatalf("second schemaV = %d", a2.schemaV)
 	}
 	var count int
 	_ = a2.db.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&count)
-	if count != 23 {
-		t.Fatalf("migration rows count = %d, want 23", count)
+	if count != 24 {
+		t.Fatalf("migration rows count = %d, want 24", count)
 	}
 	_ = a2.Close()
 }

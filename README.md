@@ -16,16 +16,16 @@
 ```bash
 docker compose up -d --build
 # 或者直接：
-docker build -t promptmanager:2.4.0 .
+docker build -t promptmanager:2.5.0 .
 sudo mkdir -p /var/log/promptmanager/app && sudo chown -R 65532:65532 /var/log/promptmanager/app
 docker run -d --name promptmanager -p 8767:8767 \
   -v "$PWD/data:/data" -v /var/log/promptmanager/app:/var/log/promptmanager \
-  -e LOG_FILE=/var/log/promptmanager/promptmanager.log promptmanager:2.4.0
+  -e LOG_FILE=/var/log/promptmanager/promptmanager.log promptmanager:2.5.0
 
 # 首次设置管理员口令（从 stdin 读取，不进入环境变量、不进镜像）
 printf '%s\n' '你的强口令' | docker exec -i promptmanager /app/promptmanager user set-password --username admin
 
-curl -s http://127.0.0.1:8767/healthz   # {"status":"ok","version":"2.4.0"}
+curl -s http://127.0.0.1:8767/healthz   # {"status":"ok","version":"2.5.0"}
 ```
 
 > 容器内以 nonroot（uid 65532）运行；使用宿主目录挂载时请确保目录属主可写：`sudo chown -R 65532:65532 ./data`。日志同时输出到 stderr 与 `LOG_FILE`（按 10MB 轮转保留 5 个文件），生产环境将 `/var/log/promptmanager/app` 挂载到宿主机即可避免容器重建后日志丢失。

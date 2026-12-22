@@ -413,7 +413,7 @@ func TestAssistantDefaultsExplainVariableDefaultSyntax(t *testing.T) {
 		t.Fatal("fresh DB bound prompt should equal updated default constant")
 	}
 	for label, text := range map[string]string{"system": settings.SystemPrompt, "bound": settings.BoundPromptTemplate} {
-		wants := []string{"{{变量名 | default(默认值)}}", "\\|", "\\n"}
+		wants := []string{"{{变量名 | default(默认值)}}", "\\|", "\\n", "变量名内部绝对不能包含空格", "{{目标_技能}}"}
 		if label == "system" {
 			wants = append(wants, "default()", "prompt_get", "prompt_render")
 		} else {
@@ -455,8 +455,8 @@ func TestMigration019UpdatesDefaultsAndPreservesCustom(t *testing.T) {
 	if err != nil {
 		t.Fatalf("migrate 019: %v", err)
 	}
-	if a.schemaV != 23 {
-		t.Fatalf("schemaV = %d, want 23", a.schemaV)
+	if a.schemaV != 24 {
+		t.Fatalf("schemaV = %d, want 24", a.schemaV)
 	}
 	settings := a.getAssistantSettings()
 	if settings.SystemPrompt != defaultAssistantSystemPrompt || settings.BoundPromptTemplate != defaultBoundPromptTemplate {

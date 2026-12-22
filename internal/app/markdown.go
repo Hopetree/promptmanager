@@ -13,6 +13,7 @@ import (
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
+	extensionast "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/renderer"
 	rendererhtml "github.com/yuin/goldmark/renderer/html"
 	"github.com/yuin/goldmark/util"
@@ -30,6 +31,17 @@ type codeHighlightRenderer struct{}
 func (r *codeHighlightRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
 	reg.Register(ast.KindFencedCodeBlock, r.renderFencedCodeBlock)
 	reg.Register(ast.KindCodeBlock, r.renderCodeBlock)
+	reg.Register(extensionast.KindTable, r.renderTable)
+}
+
+// renderTable 用可横向滚动的容器包裹表格：普通表格铺满可用宽度，超宽表格在容器内横向滚动。
+func (r *codeHighlightRenderer) renderTable(w util.BufWriter, source []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
+	if entering {
+		_, _ = w.WriteString(`<div class="pm-markdown-table-wrap"><table>`)
+	} else {
+		_, _ = w.WriteString("</table></div>\n")
+	}
+	return ast.WalkContinue, nil
 }
 
 func (r *codeHighlightRenderer) renderFencedCodeBlock(w util.BufWriter, source []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
@@ -140,7 +152,7 @@ var md = goldmark.New(
 	goldmark.WithExtensions(extension.GFM),
 	goldmark.WithRendererOptions(
 		rendererhtml.WithHardWraps(),
-		renderer.WithNodeRenderers(util.Prioritized(&codeHighlightRenderer{}, 100)),
+		renderer.WithNodeRenderers(util.Prioritized(&codeHighlightRenderer{}, 500)),
 	),
 )
 

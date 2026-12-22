@@ -298,7 +298,7 @@ func (a *App) tools() []Tool {
 		},
 		{
 			Name: "prompt_get", Title: "获取提示词详情", Group: "提示词", Scope: "read",
-			Description: "按 id 取提示词完整内容（用户提示词、备注、标签）。同时返回 variables（变量名列表）与 defaults（变量默认值表：变量名→字面默认值，来自 {{变量名 | default(默认值)}}；没有默认值的变量不在表中）。",
+			Description: "按 id 取提示词完整内容（用户提示词、备注、标签）。同时返回 variables（变量名列表）与 defaults（变量默认值表：变量名→字面默认值，来自 {{变量名 | default(默认值)}}；没有默认值的变量不在表中）。变量名只允许 1–64 位 Unicode 字母、数字、下划线(_)或连字符(-)，不能包含空格、点号、斜杠、括号等其它字符；像 {{目标 技能}} 这样带空格的写法不是合法变量，不会出现在 variables/defaults 中（正文里仍按字面保留）。",
 			InputSchema: schemaObj(map[string]any{"id": propInt("prompt id")}, "id"),
 			Handler: func(p Principal, args map[string]any) (any, error) {
 				id, _, err := argInt(args, "id")
@@ -318,7 +318,7 @@ func (a *App) tools() []Tool {
 		},
 		{
 			Name: "prompt_render", Title: "渲染提示词", Group: "提示词", Scope: "read",
-			Description: "用给定变量值渲染 user_prompt（唯一复制执行内容）。变量支持 {{变量名}} 与 {{变量名 | default(默认值)}}（只支持 default 过滤器，竖线可转义为 \\|，default() 是空串；默认值为字面文本，两端成对引号会剥掉并保留引号内空白，同时把字面 \\n 转为真实换行；不认识的过滤器写法按字面输出）。显式提供的字符串值（包括空串）优先；未提供或非字符串时有默认值则用默认值，否则原样保留并列入 missing。",
+			Description: "用给定变量值渲染 user_prompt（唯一复制执行内容）。变量支持 {{变量名}} 与 {{变量名 | default(默认值)}}：变量名只允许 1–64 位 Unicode 字母、数字、下划线(_)或连字符(-)，不能包含空格、点号、斜杠、括号等其它字符（多词用下划线，如 {{目标_技能}}、{{user_name}}；含空格或非法字符的 {{...}} 不会被识别为变量，按字面输出）。只支持 default 过滤器，竖线可转义为 \\|，default() 是空串；默认值为字面文本，两端成对引号会剥掉并保留引号内空白，同时把字面 \\n 转为真实换行；不认识的过滤器写法按字面输出。显式提供的字符串值（包括空串）优先；未提供或非字符串时有默认值则用默认值，否则原样保留并列入 missing。",
 			InputSchema: schemaObj(map[string]any{
 				"id":     propInt("prompt id"),
 				"values": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "变量名到字符串值的映射；省略或非字符串的变量若有 default(默认值) 则用默认值，显式空串算已提供"},
@@ -388,10 +388,10 @@ func (a *App) tools() []Tool {
 		},
 		{
 			Name: "prompt_create", Title: "新建提示词", Group: "提示词", Scope: "write",
-			Description: "新建提示词，自动生成首版。user_prompt 是唯一会被复制给 agent 执行的完整提示词，必须自包含（角色、任务、约束、输出格式、变量占位都在其中）；变量占位支持 {{变量名}} 与 {{变量名 | default(默认值)}}（只支持 default 过滤器；用户未要求默认值时不要擅自添加）；change_note 用一句话说明本版用途（不超过 30 字）。",
+			Description: "新建提示词，自动生成首版。user_prompt 是唯一会被复制给 agent 执行的完整提示词，必须自包含（角色、任务、约束、输出格式、变量占位都在其中）；变量占位支持 {{变量名}} 与 {{变量名 | default(默认值)}}（只支持 default 过滤器；用户未要求默认值时不要擅自添加）。变量名只允许 1–64 位 Unicode 字母、数字、下划线(_)或连字符(-)，不能包含空格、点号、斜杠、括号或其它标点；多个词用下划线连接（如 {{目标_技能}}、{{数据库类型}}、{{user_name}}），禁止写 {{目标 技能}} 这类带空格的变量，否则平台不会识别该变量；change_note 用一句话说明本版用途（不超过 30 字）。",
 			InputSchema: schemaObj(map[string]any{
 				"title":              propString("标题"),
-				"user_prompt":        propString("核心内容：完整、自包含、会被复制给 agent 执行的提示词（含角色/任务/约束/输出格式/变量占位；变量可写 {{变量名}} 或 {{变量名 | default(默认值)}}）"),
+				"user_prompt":        propString("核心内容：完整、自包含、会被复制给 agent 执行的提示词（含角色/任务/约束/输出格式/变量占位；变量可写 {{变量名}} 或 {{变量名 | default(默认值)}}；变量名仅允许 1–64 位 Unicode 字母/数字/下划线/连字符，不能含空格，多词用下划线如 {{目标_技能}}）"),
 				"notes":              propString("备注/使用说明"),
 				"change_note":        propString("版本修改备注：简短说明本次创建/修改主要做了什么（不超过 30 字，随版本保存）"),
 				"folder_id":          propNullable([]string{"integer", "null"}, "文件夹 id 或 null"),
@@ -409,10 +409,10 @@ func (a *App) tools() []Tool {
 		},
 		{
 			Name: "prompt_update", Title: "更新提示词", Group: "提示词", Scope: "write",
-			Description: "按字段更新提示词（只提交需要改的字段），只有内容字段（title / user_prompt / notes）真的变化时才生成新版本。user_prompt 是唯一复制给 agent 执行的完整提示词，修改后仍须自包含；必须保留原有合法变量与 {{变量名 | default(默认值)}} 默认值语法（除非用户明确要求修改/移除，不要改成其它过滤器或展开默认值）；change_note 用一句简短的话说明本次改了什么（不超过 30 字，随版本保存）。",
+			Description: "按字段更新提示词（只提交需要改的字段），只有内容字段（title / user_prompt / notes）真的变化时才生成新版本。user_prompt 是唯一复制给 agent 执行的完整提示词，修改后仍须自包含；必须保留原有合法变量与 {{变量名 | default(默认值)}} 默认值语法：变量名只允许 1–64 位 Unicode 字母、数字、下划线(_)或连字符(-)，不能包含空格、点号、斜杠、括号等其它字符；如发现 {{目标 技能}} 这类含空格/非法字符的占位符，应改为下划线连接的合法变量名并同步更新正文引用（除非用户明确要求修改/移除，不要改成其它过滤器或展开默认值）；change_note 用一句简短的话说明本次改了什么（不超过 30 字，随版本保存）。",
 			InputSchema: schemaObj(map[string]any{
 				"id": propInt("prompt id"), "title": propString("标题"),
-				"user_prompt":        propString("核心内容：完整、自包含、会被复制给 agent 执行的提示词；保留原有 {{变量名}} / {{变量名 | default(默认值)}} 写法"),
+				"user_prompt":        propString("核心内容：完整、自包含、会被复制给 agent 执行的提示词；保留原有合法 {{变量名}} / {{变量名 | default(默认值)}} 写法；变量名仅允许 1–64 位 Unicode 字母/数字/下划线/连字符，不能含空格，多词用下划线如 {{目标_技能}}"),
 				"notes":              propString("备注/使用说明"),
 				"change_note":        propString("版本修改备注：简短说明本次创建/修改主要做了什么（不超过 30 字，随版本保存）"),
 				"folder_id":          propNullable([]string{"integer", "null"}, "文件夹 id 或 null"),
