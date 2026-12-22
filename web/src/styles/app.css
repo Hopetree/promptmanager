@@ -3933,7 +3933,7 @@ html[data-pm-theme='dark'] .pm-login-card {
 .pm-login-tagline { font-size: 12px !important; margin-bottom: 26px !important; }
 .pm-login-form .ant-form-item { margin-bottom: 13px; }
 .pm-login-form .ant-form-item-label { padding-bottom: 6px !important; }
-.pm-login-form .ant-input {
+.pm-login-form .ant-form-item-control-input-content > .ant-input {
   height: 42px;
   border-radius: 12px !important;
   background: var(--pm-surface-2) !important;
@@ -3942,10 +3942,25 @@ html[data-pm-theme='dark'] .pm-login-card {
   font-size: 12.5px !important;
   box-shadow: none !important;
 }
-.pm-login-form .ant-input-affix-wrapper { height: 42px; border-radius: 12px; background: var(--pm-surface-2); border: 1.5px solid transparent; }
-.pm-login-form .ant-input-affix-wrapper .ant-input { background: transparent !important; height: 38px; padding: 0 !important; }
-.pm-login-form .ant-input-affix-wrapper:focus-within,
-.pm-login-form .ant-input:focus {
+.pm-login-form .ant-form-item-control-input-content > .ant-input-affix-wrapper {
+  height: 42px;
+  padding: 0 11px 0 13px;
+  border-radius: 12px;
+  background: var(--pm-surface-2);
+  border: 1.5px solid transparent;
+  box-shadow: none;
+}
+.pm-login-form .ant-form-item-control-input-content > .ant-input-affix-wrapper .ant-input {
+  height: 38px;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  font-size: 12.5px !important;
+}
+.pm-login-form .ant-form-item-control-input-content > .ant-input:focus,
+.pm-login-form .ant-form-item-control-input-content > .ant-input-affix-wrapper:focus-within {
   background: var(--pm-surface-1) !important;
   border-color: var(--pm-primary-2) !important;
   box-shadow: 0 0 0 4px rgba(91, 91, 214, 0.1) !important;
