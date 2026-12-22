@@ -4,6 +4,8 @@
 
 [![CI](https://github.com/Hopetree/promptmanager/actions/workflows/ci.yml/badge.svg)](https://github.com/Hopetree/promptmanager/actions/workflows/ci.yml)
 [![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white)](go.mod)
+[![Docker Hub](https://img.shields.io/docker/v/hopetree/promptmanager?label=docker%20hub&logo=docker&logoColor=white)](https://hub.docker.com/r/hopetree/promptmanager)
+[![Docker Pulls](https://img.shields.io/docker/pulls/hopetree/promptmanager)](https://hub.docker.com/r/hopetree/promptmanager)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 ![工作台](docs/screenshots/workspace.png)
@@ -28,34 +30,28 @@
 
 ## 快速开始
 
-### Docker Compose（推荐）
+### 容器部署（推荐）
 
 ```bash
-docker compose up -d --build
+docker pull hopetree/promptmanager:latest
 
-# 首次设置管理员口令（只从 stdin 进库，不进环境变量、不进镜像）
-printf '%s\n' '你的强口令' | docker compose exec -T promptmanager /app/promptmanager user set-password --username admin
-
-curl -s http://127.0.0.1:8767/healthz   # {"status":"ok","version":"2.5.0"}
-```
-
-打开 `http://127.0.0.1:8767` 即可使用。默认将数据与日志挂载到宿主机 `/data/promptmanager`、`/var/log/promptmanager/app`（容器内以 uid `65532` 运行，挂载目录需归属该用户；路径可在 `docker-compose.yml` 调整）。
-
-<details>
-<summary>不使用 Compose，直接 docker run</summary>
-
-```bash
-docker build -t promptmanager:2.5.0 .
 sudo mkdir -p /data/promptmanager /var/log/promptmanager/app
 sudo chown -R 65532:65532 /data/promptmanager /var/log/promptmanager/app
-docker run -d --name promptmanager -p 8767:8767 \
-  -v /data/promptmanager:/data -v /var/log/promptmanager/app:/var/log/promptmanager \
-  -e LOG_FILE=/var/log/promptmanager/promptmanager.log promptmanager:2.5.0
+
+docker run -d --name promptmanager --restart unless-stopped \
+  -p 8767:8767 \
+  -v /data/promptmanager:/data \
+  -v /var/log/promptmanager/app:/var/log/promptmanager \
+  -e LOG_FILE=/var/log/promptmanager/promptmanager.log \
+  hopetree/promptmanager:latest
+
+# 首次设置管理员口令（只从 stdin 进库，不进环境变量、不进镜像）
 printf '%s\n' '你的强口令' | docker exec -i promptmanager /app/promptmanager user set-password --username admin
+
 curl -s http://127.0.0.1:8767/healthz   # {"status":"ok","version":"2.5.0"}
 ```
 
-</details>
+打开 `http://127.0.0.1:8767` 即可使用。`latest` 跟随最新正式发布版本，如需固定版本可改用对应版本 tag。数据与日志挂载在宿主机 `/data/promptmanager`、`/var/log/promptmanager/app`（容器内以 uid `65532` 运行，挂载目录需归属该用户）。使用 Compose 时只需把服务镜像设为 `image: hopetree/promptmanager:latest`，环境变量与挂载参数可参考仓库中的 `docker-compose.yml`。
 
 ### 从源码运行
 
