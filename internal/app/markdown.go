@@ -166,5 +166,41 @@ func renderMarkdown(markdown string) string {
 	if err := md.Convert([]byte(markdown), buf); err != nil {
 		return ""
 	}
-	return string(mdPolicy.SanitizeBytes(buf.Bytes()))
+	return string(mdPolicy.SanitizeBytes([]byte(highlightTemplateVars(buf.String()))))
+}
+
+var (
+	templateVarRe = regexp.MustCompile(`\{\{[^{}\n]{1,200}\}\}`)
+	htmlTagRe     = regexp.MustCompile(`<[^>]*>`)
+)
+
+// highlightTemplateVars wraps prompt template variables ({{name | default(...)}}) in
+// <span class="pm-var">...</span> for Markdown previews, skipping code blocks and inline code.
+func highlightTemplateVars(rendered string) string {
+	var b strings.Builder
+	inCode := 0
+	pos := 0
+	writeText := func(text string) {
+		if inCode == 0 && strings.Contains(text, "{{") {
+			text = templateVarRe.ReplaceAllString(text, `<span class="pm-var">$0</span>`)
+		}
+		b.WriteString(text)
+	}
+	for _, loc := range htmlTagRe.FindAllStringIndex(rendered, -1) {
+		writeText(rendered[pos:loc[0]])
+		tag := rendered[loc[0]:loc[1]]
+		lower := strings.ToLower(tag)
+		if strings.HasPrefix(lower, "<pre") || strings.HasPrefix(lower, "<code") {
+			inCode++
+		}
+		if strings.HasPrefix(lower, "</pre") || strings.HasPrefix(lower, "</code") {
+			if inCode > 0 {
+				inCode--
+			}
+		}
+		b.WriteString(tag)
+		pos = loc[1]
+	}
+	writeText(rendered[pos:])
+	return b.String()
 }

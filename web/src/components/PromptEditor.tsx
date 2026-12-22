@@ -2,8 +2,7 @@ import {
   ArrowLeftOutlined,
   CopyOutlined,
   DeleteOutlined,
-  CompressOutlined,
-  ExpandOutlined,
+  FolderOutlined,
   RobotOutlined,
   SaveOutlined,
 } from '@ant-design/icons';
@@ -15,10 +14,8 @@ import {
   Card,
   Flex,
   Form,
-  Grid,
   Input,
   Popconfirm,
-  Segmented,
   Select,
   Space,
   Switch,
@@ -29,7 +26,7 @@ import {
 import type { ReactNode } from 'react';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, describeError } from '../api';
-import { buildFolderTree, formatDateTime, removeRememberedVars } from '../pure';
+import { buildFolderTree, extractVariablesLocal, formatDateTime, removeRememberedVars } from '../pure';
 import type { Folder, Prompt, PromptWritable, Tag as PromptTag } from '../types';
 import { LazyMarkdownPreview, LazyVariablePanel, LazyVersionPanel } from '../lazy';
 import FavoriteStar from './FavoriteStar';
@@ -58,10 +55,6 @@ interface PromptEditorProps {
   /** 直接进入针对这条提示词的 AI 修改对话 */
   onAiEdit?: (prompt: Prompt) => void;
   onUnauthorized: () => void;
-  /** FR-62：全屏态（状态由 Workspace 持有，便于 Esc 与外壳隐藏统一处理） */
-  fullscreen: boolean;
-  /** FR-62：切换全屏（同一个按钮进出） */
-  onToggleFullscreen: () => void;
   /** 上报是否有未保存修改，供 outer 的离开确认与 beforeunload 使用 */
   onDirtyChange?: (dirty: boolean) => void;
 }
@@ -110,13 +103,10 @@ export default function PromptEditor({
   onCopyText,
   onAiEdit,
   onUnauthorized,
-  fullscreen,
-  onToggleFullscreen,
   onDirtyChange,
 }: PromptEditorProps) {
   const { message } = AntdApp.useApp();
   const { token } = theme.useToken();
-  const screens = Grid.useBreakpoint();
   const [form] = Form.useForm<EditorForm>();
   const [submitting, setSubmitting] = useState(false);
   const [versionRefreshKey, setVersionRefreshKey] = useState(0);
@@ -127,16 +117,6 @@ export default function PromptEditor({
   useEffect(() => {
     onDirtyChangeRef.current = onDirtyChange;
   }, [onDirtyChange]);
-  /** FR-62：窄屏 / 移动端全屏退化为单栏时的「编辑 / 预览」二选一 */
-  const [fsPane, setFsPane] = useState<'edit' | 'preview'>('edit');
-
-  // 768–1200px（无 xl）：全屏也只放一栏（FR-62 的"窄屏不横向溢出"，FR-63 未改）
-  const narrow = !isMobile && (screens.xl === undefined ? window.innerWidth < 1200 : !screens.xl);
-  const singleColumn = fullscreen && (isMobile || narrow);
-
-  // FR-63：编辑器全屏是**应用内全屏** —— 页面永远不会进入浏览器全屏态
-  //（不碰任何 Fullscreen API，AC-63 ① 会断言浏览器全屏元素恒为空），
-  // 只隐藏内部左栏并把剩余空间 1:1 分给编辑栏与右栏。
 
   const markClean = useCallback((values: Partial<EditorForm>): void => {
     cleanRef.current = serializeForm(values);
@@ -221,7 +201,7 @@ export default function PromptEditor({
       change_note: values.change_note?.trim() ?? '',
       user_prompt: values.user_prompt ?? '',
       notes: values.notes ?? '',
-      folder_id: values.folder_id ?? null,
+      folder_id: normalizedFolderId(values.folder_id),
       tags: values.tags ?? [],
       favorite: values.favorite ?? false,
       remember_variables: values.remember_variables ?? true,
@@ -266,29 +246,21 @@ export default function PromptEditor({
   // 草稿（id=0）一律按"未保存"处理，避免任何子面板把 0 当作真实 id 发请求。
   const panelPromptId = isNew || prompt.id < 1 ? null : prompt.id;
 
+  const variableCount = extractVariablesLocal(userPrompt).length;
+  const watchedFolderId = Form.useWatch('folder_id', form);
+  const editorFolderName = watchedFolderId === 0 || watchedFolderId === undefined
+    ? '未归类'
+    : (folders.find((folder) => folder.id === watchedFolderId)?.name ?? '未归类');
+  const displayTitle = isNew ? '新建 prompt' : prompt.title === '' ? '(无标题)' : prompt.title;
+  const folderTreeData = [
+    { value: 0, title: '未归类', key: 0, children: [] },
+    ...buildFolderTree(folders),
+  ];
+  const normalizedFolderId = (value: number | null | undefined): number | null =>
+    value === null || value === undefined || value <= 0 ? null : value;
+
   const formColumn = (
-    <Card styles={{ body: { padding: 16 } }}>
-      <Flex align="center" gap={8} style={{ marginBottom: 12 }}>
-        {isNew ? (
-          <Typography.Text style={{ fontSize: 11, color: token.colorWarning }} data-testid="editor-draft-badge">
-            未保存草稿 · 点「保存」才会创建
-          </Typography.Text>
-        ) : (
-          <>
-            <Typography.Text className="pm-mono" style={{ fontSize: 11, color: token.colorTextQuaternary }}>
-              #{String(prompt.id).padStart(3, '0')}
-            </Typography.Text>
-            <Typography.Text style={{ fontSize: 11, color: token.colorTextQuaternary }}>
-              v{prompt.version_no} · 更新于 {formatDateTime(prompt.updated_at)}
-            </Typography.Text>
-            {dirty ? (
-              <Typography.Text style={{ fontSize: 11, color: token.colorWarning }} data-testid="editor-dirty-badge">
-                有未保存的修改
-              </Typography.Text>
-            ) : null}
-          </>
-        )}
-      </Flex>
+    <Card className="pm-editor-manuscript-card" styles={{ body: { padding: '24px 28px 22px' } }}>
       <Form<EditorForm>
         form={form}
         layout="vertical"
@@ -299,78 +271,132 @@ export default function PromptEditor({
           onDirtyChangeRef.current?.(next);
         }}
       >
-        <Form.Item name="title" label="标题" style={{ marginBottom: 12 }}>
-          <Input placeholder="例如：代码评审助手" data-testid="editor-title" />
-        </Form.Item>
-        <Form.Item
-          name="change_note"
-          style={{ marginBottom: 12 }}
-          label="版本修改备注（≤30 字；仅内容变化生成新版本时必填）"
-          rules={[{ max: 30, message: '请简短说明，不超过 30 字' }]}
-          extra="只有标题 / 用户提示词 / 备注真的变化时才生成新版本并需要填写备注；例如：补充安全审查维度 / 精简输出格式"
-        >
+        <Form.Item name="title" style={{ marginBottom: 4 }}>
           <Input
-            maxLength={30}
-            showCount
-            placeholder={isNew ? '留空自动记为「初始版本」，也可填写用途' : '例如：补充安全审查维度'}
-            data-testid="editor-change-note"
+            className="pm-editor-title-input"
+            placeholder="例如：代码评审助手"
+            data-testid="editor-title"
+            variant="borderless"
           />
         </Form.Item>
-        <Form.Item
-          name="user_prompt"
-          style={{ marginBottom: 12 }}
-          label={
-            <AntdSpace size={6}>
-              <span>用户提示词（核心，复制给 Agent 执行）</span>
-              <Button
-                type="text"
-                size="small"
-                icon={<CopyOutlined />}
-                data-testid="editor-copy-user"
-                onClick={() => onCopyText(String(form.getFieldValue('user_prompt') ?? ''), '用户提示词源码')}
-              >
-                复制源码
-              </Button>
-            </AntdSpace>
-          }
-        >
-          <Input.TextArea
-            rows={9}
-            placeholder="完整、自包含的提示词：角色、任务、约束、输出格式都写在这里；变量用 {{变量名}}"
-            data-testid="editor-user-prompt"
-            /* FR-62 ①：全屏下编辑区高度 ≥ 视口 70%（长文本不再挤在小框里） */
-            style={fullscreen ? { height: '72vh', minHeight: '72vh' } : undefined}
-          />
-        </Form.Item>
-
-        <Form.Item name="notes" label="备注（notes）" style={{ marginBottom: 12 }}>
-          <Input.TextArea rows={2} placeholder="使用说明、来源、注意事项" />
-        </Form.Item>
-        <Flex gap={12} wrap>
-          <Form.Item name="folder_id" label="文件夹" style={{ minWidth: 180, flex: 1, marginBottom: 12 }}>
-            <TreeSelect allowClear placeholder="未归类" treeData={buildFolderTree(folders)} treeDefaultExpandAll />
+        <div className="pm-editor-notes-field">
+          <label className="pm-editor-notes-label" htmlFor="pm-editor-notes-input">
+            <span>备注</span>
+            <small>显示在列表卡片摘要中</small>
+          </label>
+          <Form.Item name="notes" style={{ marginBottom: 0 }}>
+            <Input.TextArea
+              id="pm-editor-notes-input"
+              data-testid="editor-notes"
+              className="pm-editor-notes-input"
+              autoSize={{ minRows: 1, maxRows: 4 }}
+              placeholder="填写这条提示词的用途、场景或注意事项，例如：从用户价值、范围边界、验收标准与风险四个维度评审 PRD"
+            />
           </Form.Item>
-          <Form.Item name="tags" label="标签" style={{ minWidth: 180, flex: 2, marginBottom: 12 }}>
+        </div>
+
+        <div className="pm-editor-meta-grid">
+          <Form.Item name="folder_id" label="文件夹" className="pm-editor-meta-field">
+            <TreeSelect
+              allowClear
+              placeholder="未归类"
+              treeData={folderTreeData}
+              treeDefaultExpandAll
+              popupMatchSelectWidth={220}
+              className="pm-editor-folder-select"
+              aria-label="文件夹"
+              data-testid="editor-folder"
+            />
+          </Form.Item>
+          <Form.Item name="tags" label="标签" className="pm-editor-meta-field">
             <Select
               mode="tags"
               placeholder="输入标签后回车"
+              aria-label="标签"
+              className="pm-editor-tags-select"
+              popupMatchSelectWidth={280}
+              optionFilterProp="value"
               options={tags.map((tag) => ({ value: tag.name, label: `${tag.name}（${String(tag.count)}）` }))}
+              data-testid="editor-tags"
             />
           </Form.Item>
-        </Flex>
-        <Flex gap={24} wrap style={{ marginBottom: 0 }}>
-          <Form.Item name="favorite" label="收藏（置顶到列表）" valuePropName="checked" style={{ marginBottom: 0 }}>
-            <Switch data-testid="editor-favorite" checkedChildren="已收藏" unCheckedChildren="未收藏" />
+        </div>
+
+        <div className="pm-editor-switches-row">
+          <Form.Item
+            name="favorite"
+            label="收藏（置顶到列表）"
+            valuePropName="checked"
+            className="pm-editor-meta-field"
+          >
+            <Switch data-testid="editor-favorite" checkedChildren="已收藏" unCheckedChildren="未收藏" aria-label="收藏" />
           </Form.Item>
           <Form.Item
             name="remember_variables"
             label="记住变量值（下次自动填充）"
             valuePropName="checked"
-            style={{ marginBottom: 0 }}
+            className="pm-editor-meta-field"
           >
-            <Switch data-testid="editor-remember-variables" checkedChildren="记住" unCheckedChildren="不记住" />
+            <Switch
+              data-testid="editor-remember-variables"
+              checkedChildren="记住"
+              unCheckedChildren="不记住"
+              aria-label="记住变量值"
+            />
           </Form.Item>
-        </Flex>
+        </div>
+
+        <div className="pm-editor-field-head">
+          <span>USER PROMPT · 模板正文</span>
+          <span>{variableCount} 个变量 · {userPrompt.length} 字</span>
+        </div>
+        <Form.Item name="user_prompt" style={{ marginBottom: 0 }}>
+          <Input.TextArea
+            className="pm-editor-prompt-textarea"
+            placeholder="完整、自包含的提示词：角色、任务、约束、输出格式都写在这里；变量用 {{变量名}}"
+            data-testid="editor-user-prompt"
+            style={{ minHeight: 310 }}
+          />
+        </Form.Item>
+        <div className="pm-editor-tools-row">
+          <span>CRLF 自动归一为 LF</span>
+          <Button
+            type="text"
+            size="small"
+            icon={<CopyOutlined />}
+            className="pm-editor-copy-btn"
+            data-testid="editor-copy-user"
+            onClick={() => onCopyText(String(form.getFieldValue('user_prompt') ?? ''), '用户提示词源码')}
+          >
+            复制源码
+          </Button>
+        </div>
+
+        <div className="pm-editor-change-note">
+          <label htmlFor="pm-editor-change-note-input">版本备注（内容变化时必填，最多 30 字）</label>
+          <Form.Item
+            name="change_note"
+            style={{ marginBottom: 0 }}
+            rules={[{ max: 30, message: '请简短说明，不超过 30 字' }]}
+          >
+            <Input
+              id="pm-editor-change-note-input"
+              maxLength={30}
+              showCount
+              placeholder={isNew ? '留空自动记为「初始版本」，也可填写用途' : '例如：补充安全审查维度'}
+              data-testid="editor-change-note"
+              variant="borderless"
+            />
+          </Form.Item>
+          <div className="pm-editor-change-hint">只有标题 / 用户提示词 / 备注真的变化时才生成新版本并需要填写备注</div>
+        </div>
+
+        <div className="pm-editor-save-bar">
+          <Button type="primary" icon={<SaveOutlined />} loading={submitting} onClick={() => void save()} className="pm-editor-save-main">
+            保存并生成新版本
+          </Button>
+          <span className="pm-editor-save-note">仅标题 / 正文 / 备注变化时生成新版本</span>
+        </div>
       </Form>
     </Card>
   );
@@ -378,143 +404,116 @@ export default function PromptEditor({
   return (
     <div
       data-testid="pm-editor"
-      data-fullscreen={fullscreen ? 'true' : undefined}
-      className={
-        [
-          isMobile ? undefined : 'pm-editor-grid',
-          fullscreen ? 'pm-editor-fullscreen' : undefined,
-          singleColumn ? 'pm-editor-fullscreen-single' : undefined,
-        ]
-          .filter((name) => name !== undefined)
-          .join(' ') || undefined
-      }
+      className={isMobile ? undefined : 'pm-editor-grid'}
     >
-      {/* FR-63：编辑器内部左栏「Prompt 列表」——全屏时由 CSS 隐藏（display:none ⇒ offsetParent === null），
-          所以它**始终挂载**；全屏下也不再挂 .pm-editor-col，避免"可见列"统计把它（宽度 0）算进去。 */}
+      <div className="pm-editor-subbar">
+        <button
+          type="button"
+          className="pm-editor-back"
+          onClick={origin === 'detail' ? onBackToDetail : onClose}
+          data-testid="editor-back"
+        >
+          <ArrowLeftOutlined />
+          {origin === 'detail' ? '返回详情' : '返回'}
+        </button>
+        <div className="pm-editor-crumbs">
+          <span>提示词库</span>
+          <span className="pm-editor-crumb-sep">/</span>
+          <span>{editorFolderName}</span>
+          <span className="pm-editor-crumb-sep">/</span>
+          <b>{displayTitle}</b>
+        </div>
+        {isNew ? (
+          <span className="pm-editor-status is-draft" data-testid="editor-draft-badge">
+            未保存草稿
+          </span>
+        ) : dirty ? (
+          <span className="pm-editor-status is-dirty" data-testid="editor-dirty-badge">
+            未保存的更改
+          </span>
+        ) : null}
+        <span style={{ flex: 1 }} />
+        {!isNew && onAiEdit !== undefined && (
+          <Button
+            size="small"
+            icon={<RobotOutlined />}
+            className="pm-editor-subbar-btn"
+            onClick={() =>
+              onAiEdit({
+                ...prompt,
+                ...form.getFieldsValue(),
+                folder_id: normalizedFolderId(form.getFieldValue('folder_id')),
+              })
+            }
+            data-testid="editor-ai"
+          >
+            AI 修改
+          </Button>
+        )}
+        {!isNew && (
+          <Popconfirm title="删除这条 prompt？" description="版本历史一并移除，不可恢复。" onConfirm={() => void remove()}>
+            <Button danger size="small" type="text" icon={<DeleteOutlined />} data-testid="editor-delete" className="pm-editor-subbar-btn">
+              删除
+            </Button>
+          </Popconfirm>
+        )}
+        <Button
+          type="primary"
+          size="small"
+          icon={<SaveOutlined />}
+          loading={submitting}
+          onClick={() => void save()}
+          data-testid="editor-save"
+          className="pm-editor-save-top"
+        >
+          保存新版本
+        </Button>
+      </div>
+
       {!isMobile && left !== undefined && (
-        <div data-testid="editor-list" className={fullscreen ? undefined : 'pm-editor-col'}>
+        <div data-testid="editor-list" className="pm-editor-col">
           {left}
         </div>
       )}
 
-      {(!singleColumn || fsPane === 'edit') && (
-        <Flex
-          vertical
-          gap={12}
-          data-testid="editor-main"
-          className={[isMobile ? undefined : 'pm-editor-col', fullscreen ? 'pm-editor-pane' : undefined]
-            .filter((name) => name !== undefined)
-            .join(' ')}
-          style={{ minWidth: 0 }}
-        >
-          {/* 工具栏常驻（FR-62 ③）：全屏下不随正文滚走 */}
-          <div className="pm-editor-toolbar">
-            {/* FR-55：按来源返回（详情 → 返回详情；列表 / 新建 → 返回列表）+ 可点面包屑 */}
-            <Flex align="center" gap={8} wrap>
-              <Button
-                type="text"
-                size="small"
-                icon={<ArrowLeftOutlined />}
-                onClick={origin === 'detail' ? onBackToDetail : onClose}
-                data-testid="editor-back"
-              >
-                {origin === 'detail' ? '返回详情' : '返回列表'}
-              </Button>
-              <Breadcrumb
-                items={[
-                  { title: <a onClick={onClose}>列表</a> },
-                  { title: <a onClick={onBackToDetail}>{isNew ? '新建 prompt' : prompt.title === '' ? '(无标题)' : prompt.title}</a> },
-                ]}
-              />
-              {singleColumn && (
-                <Segmented
-                  size="small"
-                  value={fsPane}
-                  onChange={(value) => setFsPane(value as 'edit' | 'preview')}
-                  options={[
-                    { value: 'edit', label: '编辑' },
-                    { value: 'preview', label: '预览' },
-                  ]}
-                  data-testid="editor-fs-pane"
-                />
-              )}
-            </Flex>
-            <Flex align="center" gap={8} wrap>
-              {!isNew && (
-                <FavoriteStar
-                  prompt={prompt}
-                  testid={`pm-fav-editor-${String(prompt.id)}`}
-                  onToggle={(target) => {
-                    // 同一条 prompt 不会整体重填表单，但表单里有 favorite 字段；
-                    // 把星标结果同步进表单，避免之后保存把收藏状态改回去。
-                    form.setFieldsValue({ favorite: !target.favorite });
-                    onToggleFavorite(target);
-                  }}
-                />
-              )}
-              <Typography.Title level={4} style={{ margin: 0, fontSize: 17, letterSpacing: '-0.015em' }}>
-                {isNew ? '新建 prompt' : prompt.title === '' ? '(无标题)' : prompt.title}
-              </Typography.Title>
-              <Space size={8} style={{ marginLeft: 'auto' }}>
-                {!isNew && onAiEdit !== undefined && (
-                  <Button
-                    size="small"
-                    icon={<RobotOutlined />}
-                    onClick={() => onAiEdit({ ...prompt, ...form.getFieldsValue(), folder_id: form.getFieldValue('folder_id') })}
-                    data-testid="editor-ai"
-                  >
-                    AI 修改
-                  </Button>
-                )}
-                {/* FR-63：与详情面 pm-detail-fullscreen 同款（同 Button 类型/尺寸、同图标、同文案），
-                    位置在编辑器工具栏里（与 删除 / 保存 同排；上一排是 返回）。 */}
-                <Button
-                  type="text"
-                  size="small"
-                  icon={fullscreen ? <CompressOutlined /> : <ExpandOutlined />}
-                  onClick={onToggleFullscreen}
-                  data-testid="editor-fullscreen"
-                >
-                  {fullscreen ? '退出全屏' : '全屏展开'}
-                </Button>
-                {!isNew && (
-                  <Popconfirm title="删除这条 prompt？" description="版本历史一并移除，不可恢复。" onConfirm={() => void remove()}>
-                    <Button danger icon={<DeleteOutlined />} data-testid="editor-delete">
-                      删除
-                    </Button>
-                  </Popconfirm>
-                )}
-                <Button type="primary" icon={<SaveOutlined />} loading={submitting} onClick={() => void save()} data-testid="editor-save">
-                  保存
-                </Button>
-              </Space>
-            </Flex>
-          </div>
-          <div className="pm-editor-scroll">{formColumn}</div>
-        </Flex>
-      )}
+      <Flex
+        vertical
+        gap={12}
+        data-testid="editor-main"
+        className={isMobile ? undefined : 'pm-editor-col'}
+        style={{ minWidth: 0 }}
+      >
+        <div className="pm-editor-scroll">{formColumn}</div>
+      </Flex>
 
-      {(!singleColumn || fsPane === 'preview') && (
-        <Flex
-          vertical
-          gap={12}
-          data-testid="editor-side"
-          className={isMobile ? undefined : 'pm-editor-col'}
-          style={{ minWidth: 0 }}
-        >
+      <Flex
+        vertical
+        gap={12}
+        data-testid="editor-side"
+        className={isMobile ? undefined : 'pm-editor-col'}
+        style={{ minWidth: 0 }}
+      >
           <div data-testid="pm-panel-markdown">
-            <Card size="small" title="Markdown 预览" styles={{ body: { padding: 12 } }}>
+            <Card
+              size="small"
+              className="pm-editor-side-card"
+              title={<span className="pm-editor-side-title"><i className="pm-editor-side-dot is-violet" />Markdown 预览</span>}
+              extra={<span className="pm-editor-side-extra">实时</span>}
+              styles={{ body: { padding: 12 } }}
+            >
               <Suspense fallback={<LazyFallback label="正在加载预览…" />}>
-                <LazyMarkdownPreview
-                  /* FR-68：备注**不做** Markdown 预览与渲染 —— 字段列表只留用户 / 系统提示词两项
-                     （备注输入框仍是普通多行文本；它的纯文本展示由详情面的 pm-detail-notes 承担）。 */
-                  fields={[{ key: 'user_prompt', label: '用户提示词', text: userPrompt }]}
-                />
+                <LazyMarkdownPreview fields={[{ key: 'user_prompt', label: '用户提示词', text: userPrompt }]} />
               </Suspense>
             </Card>
           </div>
           <div data-testid="pm-panel-variables">
-            <Card size="small" title="变量填值" styles={{ body: { padding: 12 } }}>
+            <Card
+              size="small"
+              className="pm-editor-side-card"
+              title={<span className="pm-editor-side-title"><i className="pm-editor-side-dot is-mint" />模板变量</span>}
+              extra={<span className="pm-editor-side-extra">{variableCount} 个</span>}
+              styles={{ body: { padding: 12 } }}
+            >
               <Suspense fallback={<LazyFallback label="正在加载变量…" />}>
                 <LazyVariablePanel promptId={panelPromptId} onUnauthorized={onUnauthorized} />
               </Suspense>
@@ -523,11 +522,9 @@ export default function PromptEditor({
           <div data-testid="pm-panel-versions">
             <Card
               size="small"
-              title={
-                <Space size={6}>
-                  <Typography.Text style={{ fontSize: 12, fontWeight: 600 }}>版本历史</Typography.Text>
-                </Space>
-              }
+              className="pm-editor-side-card"
+              title={<span className="pm-editor-side-title"><i className="pm-editor-side-dot is-amber" />版本历史</span>}
+              extra={<span className="pm-editor-side-extra">保留 10 版</span>}
               styles={{ body: { padding: 12 } }}
             >
               <Suspense fallback={<LazyFallback label="正在加载版本…" />}>
@@ -541,7 +538,6 @@ export default function PromptEditor({
             </Card>
           </div>
         </Flex>
-      )}
     </div>
   );
 }

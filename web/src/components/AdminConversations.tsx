@@ -336,8 +336,8 @@ export default function ConversationManagementPanel({ onUnauthorized }: Conversa
         size="small"
         title={
           filtered.length === conversations.length
-            ? `会话列表（${String(conversations.length)}）`
-            : `会话列表（筛选 ${String(filtered.length)} / 共 ${String(conversations.length)}）`
+            ? '会话列表'
+            : `会话列表（筛选 ${String(filtered.length)} 条）`
         }
         extra={
           <Space wrap>

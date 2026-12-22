@@ -5,8 +5,8 @@ import {
   RobotOutlined,
   EditOutlined,
   FolderOpenOutlined,
+  PlusOutlined,
   SearchOutlined,
-  StarFilled,
   StarOutlined,
 } from '@ant-design/icons';
 import {
@@ -129,6 +129,8 @@ interface UseViewProps {
   onBulk: (action: 'favorite' | 'move' | 'delete', ids: number[], folderId?: number | null) => Promise<boolean>;
   /** FR-70：拖拽排序落库（卡片网格与分栏中栏共用；ids = 当前视图完整新顺序） */
   onReorder: (ids: number[]) => void;
+  /** 新建提示词（列表卡片 / 卡片视图 / 表格视图右上角） */
+  onCreate?: () => void;
   /** 分栏视图右栏：当前选中的条目 */
   selected: Prompt | null;
   onSelect: (prompt: Prompt) => void;
@@ -174,6 +176,7 @@ export default function UseView({
   onMetaChange,
   onBulk,
   onReorder,
+  onCreate,
   selected,
   onSelect,
   onReload,
@@ -321,9 +324,9 @@ export default function UseView({
         <Typography.Paragraph
           type="secondary"
           ellipsis={{ rows: 3 }}
-          style={{ margin: 0, fontSize: 12.5, minHeight: 54 }}
+          style={{ margin: 0, fontSize: 12.5 }}
         >
-          {promptExcerpt(prompt.user_prompt, 200) === '' ? '（这条还没有正文）' : promptExcerpt(prompt.user_prompt, 200)}
+          {prompt.notes.trim() === '' ? '（暂无备注）' : prompt.notes.trim()}
         </Typography.Paragraph>
         {/* FR-73 ④：无标签时**不渲染**标签区（空 Flex 会白占一个 gap，正是"末行不贴底"的成因之一） */}
         {prompt.tags.length > 0 && (
@@ -341,9 +344,9 @@ export default function UseView({
           </Flex>
         )}
         {/* FR-73 ①：末行 marginTop:auto → 恒定贴卡片底边（距底 = body padding 14px） */}
-        <Flex align="center" gap={8} style={{ marginTop: 'auto' }} data-testid={`pm-card-footer-${String(prompt.id)}`}>
+        <Flex align="center" gap={8} wrap style={{ marginTop: 'auto' }} data-testid={`pm-card-footer-${String(prompt.id)}`}>
           {metaLine(prompt)}
-          <span style={{ marginLeft: 'auto' }}>
+          <span style={{ marginLeft: 'auto', flex: '0 0 auto' }}>
             <Space size={2}>
               <Tooltip title="AI 修改这条提示词">
                 <Button
@@ -592,6 +595,100 @@ export default function UseView({
     </Flex>
   );
 
+  const createButton =
+    onCreate === undefined ? null : (
+      <Button type="primary" icon={<PlusOutlined />} onClick={onCreate} data-testid="header-new" className="pm-card-new-btn">
+        新建
+      </Button>
+    );
+  // 分栏视图的总数已在列表标题展示：单页不渲染页脚，多页只保留页码；
+  // 卡片/表格视图没有列表标题计数，因此在页脚展示一次总数，多页时附带页码。
+  const showPager = total > filters.pageSize;
+  const paginationRow =
+    error === null && items.length > 0 && (viewMode !== 'split' || showPager) ? (
+      <Flex align="center" justify="space-between" gap={12} className="pm-pagination-row">
+        {viewMode !== 'split' ? (
+          <Typography.Text style={{ fontSize: 11, color: token.colorTextTertiary }}>
+            共 <span className="pm-mono">{total}</span> 条
+          </Typography.Text>
+        ) : (
+          <span />
+        )}
+        {showPager && (
+          <Pagination
+            size="small"
+            style={{ marginLeft: 'auto' }}
+            current={filters.page}
+            pageSize={filters.pageSize}
+            total={total}
+            showSizeChanger={false}
+            onChange={(page) => onFiltersChange({ page })}
+          />
+        )}
+      </Flex>
+    ) : null;
+
+  const toolbar = (
+    <Flex gap={8} wrap align="center" className="pm-legacy-toolbar">
+      <Input
+        ref={searchRef}
+        data-testid="pm-search-input"
+        size="large"
+        allowClear
+        autoFocus={!isMobile}
+        prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
+        placeholder="搜索 prompt"
+        title="按 / 聚焦，Ctrl/Cmd+K 也可以"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        onPressEnter={() => onFiltersChange({ q: query })}
+        style={{ flex: '1 1 260px', minWidth: isMobile ? 0 : 200, maxWidth: 640 }}
+      />
+      <Tooltip title="「标题」排序在当前页内生效；「自定义」= 拖拽出来的顺序">
+        <Select
+          data-testid="pm-use-sort"
+          size="large"
+          style={{ width: 148 }}
+          value={sort}
+          onChange={(value) => onSortChange(value as UseSort)}
+          options={[
+            { value: 'updated', label: '最近更新' },
+            { value: 'title', label: '标题' },
+            { value: 'custom', label: '自定义' },
+          ]}
+        />
+      </Tooltip>
+      <Segmented
+        size="large"
+        value={viewMode}
+        onChange={(value) => onViewModeChange(value as UseViewMode)}
+        options={viewModeOptions(isMobile)}
+        data-testid="pm-use-viewmode"
+      />
+      <Space size={6} className="pm-legacy-switch">
+        <Switch
+          size="small"
+          checked={pinFavorites}
+          onChange={onPinFavoritesChange}
+          data-testid="pm-pin-favorites"
+          aria-label="收藏置顶"
+        />
+        <Typography.Text style={{ fontSize: 12.5, color: token.colorTextSecondary }}>收藏置顶</Typography.Text>
+      </Space>
+      <Space size={6} className="pm-legacy-switch">
+        <Switch
+          size="small"
+          data-testid="pm-use-favorite-only"
+          checked={filters.favorite}
+          onChange={(checked) => onFiltersChange({ favorite: checked })}
+          aria-label="只看收藏"
+        />
+        <Typography.Text style={{ fontSize: 12.5, color: token.colorTextSecondary }}>只看收藏</Typography.Text>
+      </Space>
+      {viewMode !== 'split' && createButton}
+    </Flex>
+  );
+
   const body = ((): React.ReactNode => {
     if (viewMode === 'split') {
       return (
@@ -621,6 +718,8 @@ export default function UseView({
           onUnauthorized={onUnauthorized}
           onToggleFavorite={onToggleFavorite}
           onMetaChange={onMetaChange}
+          onCreate={onCreate}
+          listFooter={paginationRow}
         />
       );
     }
@@ -686,78 +785,10 @@ export default function UseView({
   })();
 
   return (
-    <Flex vertical gap={12}>
-      {/* 搜索优先：大搜索框 + 排序 + 视图切换 + 收藏置顶 */}
-      <Flex gap={8} wrap align="center">
-        <Input
-          ref={searchRef}
-          data-testid="pm-search-input"
-          size="large"
-          allowClear
-          autoFocus={!isMobile}
-          prefix={<SearchOutlined style={{ color: token.colorTextQuaternary }} />}
-          placeholder="搜索 prompt"
-          title="按 / 聚焦，Ctrl/Cmd+K 也可以"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          onPressEnter={() => onFiltersChange({ q: query })}
-          style={{ flex: '1 1 320px', minWidth: 240, maxWidth: 640 }}
-        />
-        <Tooltip title="「标题」排序在当前页内生效；「自定义」= 拖拽出来的顺序">
-          <Select
-            data-testid="pm-use-sort"
-            size="large"
-            style={{ width: 148 }}
-            value={sort}
-            onChange={(value) => onSortChange(value as UseSort)}
-            options={[
-              { value: 'updated', label: '最近更新' },
-              { value: 'title', label: '标题' },
-              { value: 'custom', label: '自定义' },
-            ]}
-          />
-        </Tooltip>
-        <Segmented
-          size="large"
-          value={viewMode}
-          onChange={(value) => onViewModeChange(value as UseViewMode)}
-          /* FR-92 ①：顺序按断点 —— 桌面 分栏/表格/卡片，移动端 卡片/表格/分栏（见 pure.ts viewModeOptions） */
-          options={viewModeOptions(isMobile)}
-          data-testid="pm-use-viewmode"
-        />
-        <Space size={6}>
-          <Switch size="small" checked={pinFavorites} onChange={onPinFavoritesChange} />
-          <Typography.Text style={{ fontSize: 12.5, color: token.colorTextSecondary }}>收藏置顶</Typography.Text>
-        </Space>
-        <Space size={6}>
-          <Switch
-            size="small"
-            data-testid="pm-use-favorite-only"
-            checked={filters.favorite}
-            onChange={(checked) => onFiltersChange({ favorite: checked })}
-          />
-          <Typography.Text style={{ fontSize: 12.5, color: token.colorTextSecondary }}>只看收藏</Typography.Text>
-        </Space>
-      </Flex>
-
+    <Flex vertical gap={12} className="pm-use-view">
+      {toolbar}
       {body}
-
-      {error === null && items.length > 0 && (
-        <Flex align="center" gap={12}>
-          <Typography.Text style={{ fontSize: 12, color: token.colorTextTertiary }}>
-            共 <span className="pm-mono">{total}</span> 条
-          </Typography.Text>
-          <Pagination
-            size="small"
-            style={{ marginLeft: 'auto' }}
-            current={filters.page}
-            pageSize={filters.pageSize}
-            total={total}
-            showSizeChanger={false}
-            onChange={(page) => onFiltersChange({ page })}
-          />
-        </Flex>
-      )}
+      {viewMode !== 'split' && paginationRow}
 
       {/* FR-77 ⑤：批量移动 —— 选目标文件夹（含「未归类」），确定后**一次** POST /api/prompts/bulk */}
       <Modal

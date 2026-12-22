@@ -16,20 +16,203 @@ import (
 	"unicode/utf8"
 )
 
+const (
+	// LLMProtocolOpenAICompatible = OpenAI Chat Completions 兼容协议（/chat/completions）。
+	LLMProtocolOpenAICompatible = "openai-compatible"
+	// LLMProtocolAnthropic = Anthropic Messages API（/v1/messages）。
+	LLMProtocolAnthropic = "anthropic"
+)
+
 type llmConfigRecord struct {
-	BaseURL     string
-	Model       string
-	APIKeyEnc   string
-	Temperature float64
+	ID                int64
+	Name              string
+	Protocol          string
+	BaseURL           string
+	Model             string
+	APIKeyEnc         string
+	Temperature       float64
+	TemperatureCustom bool
+	ChannelID         int64
+	ChannelName       string
+	ChannelEnabled    bool
+}
+
+type llmChannelRecord struct {
+	ID        int64
+	Name      string
+	Protocol  string
+	BaseURL   string
+	APIKeyEnc string
+	Enabled   bool
+	CreatedAt string
+	UpdatedAt string
 }
 
 type LLMConfigView struct {
 	Configured  bool    `json:"configured"`
+	Protocol    string  `json:"protocol"`
 	BaseURL     string  `json:"base_url"`
 	Model       string  `json:"model"`
 	APIKeySet   bool    `json:"api_key_set"`
 	APIKeyTail  *string `json:"api_key_tail"`
 	Temperature float64 `json:"temperature"`
+}
+
+type LLMModelView struct {
+	ID                int64   `json:"id"`
+	Name              string  `json:"name"`
+	Protocol          string  `json:"protocol"`
+	BaseURL           string  `json:"base_url"`
+	Model             string  `json:"model"`
+	APIKeySet         bool    `json:"api_key_set"`
+	APIKeyTail        *string `json:"api_key_tail"`
+	Temperature       float64 `json:"temperature"`
+	TemperatureCustom bool    `json:"temperature_custom"`
+	IsDefault         bool    `json:"is_default"`
+	ChannelID         int64   `json:"channel_id"`
+	ChannelName       string  `json:"channel_name"`
+	ChannelEnabled    bool    `json:"channel_enabled"`
+	CreatedAt         string  `json:"created_at"`
+	UpdatedAt         string  `json:"updated_at"`
+}
+
+type LLMChannelView struct {
+	ID         int64          `json:"id"`
+	Name       string         `json:"name"`
+	Protocol   string         `json:"protocol"`
+	BaseURL    string         `json:"base_url"`
+	APIKeySet  bool           `json:"api_key_set"`
+	APIKeyTail *string        `json:"api_key_tail"`
+	Enabled    bool           `json:"enabled"`
+	Models     []LLMModelView `json:"models"`
+	CreatedAt  string         `json:"created_at"`
+	UpdatedAt  string         `json:"updated_at"`
+}
+
+const (
+	defaultLLMTemperature    = 0.2
+	defaultLLMTemperatureMin = 0.0
+	defaultLLMTemperatureMax = 2.0
+)
+
+type llmTemperatureSettings struct {
+	DefaultTemperature float64
+	MinTemperature     float64
+	MaxTemperature     float64
+	UpdatedAt          string
+}
+
+type LLMTemperatureSettingsView struct {
+	DefaultTemperature float64 `json:"default_temperature"`
+	MinTemperature     float64 `json:"min_temperature"`
+	MaxTemperature     float64 `json:"max_temperature"`
+	UpdatedAt          string  `json:"updated_at"`
+}
+
+func (a *App) getLLMTemperatureSettings() llmTemperatureSettings {
+	s := llmTemperatureSettings{
+		DefaultTemperature: defaultLLMTemperature,
+		MinTemperature:     defaultLLMTemperatureMin,
+		MaxTemperature:     defaultLLMTemperatureMax,
+	}
+	var d, lo, hi float64
+	var updated string
+	if err := a.db.QueryRow(`SELECT default_temperature, min_temperature, max_temperature, updated_at FROM llm_temperature_settings WHERE id = 1`).
+		Scan(&d, &lo, &hi, &updated); err == nil {
+		if lo >= 0 && hi <= 2 && lo < hi {
+			s.MinTemperature = lo
+			s.MaxTemperature = hi
+			s.DefaultTemperature = clampFloat(d, lo, hi)
+		}
+		s.UpdatedAt = updated
+	}
+	return s
+}
+
+func clampFloat(v, lo, hi float64) float64 {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+func (a *App) llmTemperatureSettingsView() LLMTemperatureSettingsView {
+	s := a.getLLMTemperatureSettings()
+	return LLMTemperatureSettingsView{
+		DefaultTemperature: s.DefaultTemperature,
+		MinTemperature:     s.MinTemperature,
+		MaxTemperature:     s.MaxTemperature,
+		UpdatedAt:          s.UpdatedAt,
+	}
+}
+
+func temperatureRangeMessage(s llmTemperatureSettings) string {
+	return fmt.Sprintf("temperature 必须在 %g 到 %g 之间", s.MinTemperature, s.MaxTemperature)
+}
+
+func validateLLMTemperature(s llmTemperatureSettings, v float64) error {
+	if v < s.MinTemperature || v > s.MaxTemperature {
+		return invalidBody(map[string]any{"path": "temperature", "message": temperatureRangeMessage(s)})
+	}
+	return nil
+}
+
+func (a *App) saveLLMTemperatureSettings(body map[string]any) (LLMTemperatureSettingsView, error) {
+	cur := a.getLLMTemperatureSettings()
+	next := cur
+	if v, ok := body["default_temperature"]; ok {
+		f, ok := v.(float64)
+		if !ok {
+			return LLMTemperatureSettingsView{}, invalidBody(map[string]any{"path": "default_temperature", "message": "必须是数字"})
+		}
+		next.DefaultTemperature = f
+	}
+	if v, ok := body["min_temperature"]; ok {
+		f, ok := v.(float64)
+		if !ok {
+			return LLMTemperatureSettingsView{}, invalidBody(map[string]any{"path": "min_temperature", "message": "必须是数字"})
+		}
+		next.MinTemperature = f
+	}
+	if v, ok := body["max_temperature"]; ok {
+		f, ok := v.(float64)
+		if !ok {
+			return LLMTemperatureSettingsView{}, invalidBody(map[string]any{"path": "max_temperature", "message": "必须是数字"})
+		}
+		next.MaxTemperature = f
+	}
+	if next.MinTemperature < 0 || next.MinTemperature > 2 {
+		return LLMTemperatureSettingsView{}, invalidBody(map[string]any{"path": "min_temperature", "message": "最小温度必须在 0 到 2 之间"})
+	}
+	if next.MaxTemperature < 0 || next.MaxTemperature > 2 {
+		return LLMTemperatureSettingsView{}, invalidBody(map[string]any{"path": "max_temperature", "message": "最大温度必须在 0 到 2 之间"})
+	}
+	if next.MinTemperature >= next.MaxTemperature {
+		return LLMTemperatureSettingsView{}, invalidBody(map[string]any{"path": "min_temperature", "message": "最小温度必须小于最大温度"})
+	}
+	if next.DefaultTemperature < next.MinTemperature || next.DefaultTemperature > next.MaxTemperature {
+		return LLMTemperatureSettingsView{}, invalidBody(map[string]any{"path": "default_temperature", "message": fmt.Sprintf("默认温度必须在 %g 到 %g 之间", next.MinTemperature, next.MaxTemperature)})
+	}
+	now := nowIso()
+	if _, err := a.db.Exec(`INSERT INTO llm_temperature_settings (id, default_temperature, min_temperature, max_temperature, updated_at)
+		VALUES (1, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET default_temperature=excluded.default_temperature, min_temperature=excluded.min_temperature,
+		max_temperature=excluded.max_temperature, updated_at=excluded.updated_at`,
+		next.DefaultTemperature, next.MinTemperature, next.MaxTemperature, now); err != nil {
+		return LLMTemperatureSettingsView{}, err
+	}
+	return a.llmTemperatureSettingsView(), nil
+}
+
+// effectiveLLMTemperature 返回模型实际生效的温度：单独设置时用模型温度，否则跟随全局默认，并夹在全局范围内。
+func effectiveLLMTemperature(rec llmConfigRecord, s llmTemperatureSettings) float64 {
+	if rec.TemperatureCustom {
+		return clampFloat(rec.Temperature, s.MinTemperature, s.MaxTemperature)
+	}
+	return clampFloat(s.DefaultTemperature, s.MinTemperature, s.MaxTemperature)
 }
 
 type llmToolCall struct {
@@ -52,13 +235,16 @@ type llmMessage struct {
 }
 
 type llmConversation struct {
-	ID           string  `json:"id"`
-	Title        string  `json:"title"`
-	CreatedAt    string  `json:"created_at"`
-	UpdatedAt    string  `json:"updated_at"`
-	PromptID     *int64  `json:"prompt_id"`
-	PromptTitle  *string `json:"prompt_title,omitempty"`
-	MessageCount int     `json:"message_count"`
+	ID           string   `json:"id"`
+	Title        string   `json:"title"`
+	CreatedAt    string   `json:"created_at"`
+	UpdatedAt    string   `json:"updated_at"`
+	PromptID     *int64   `json:"prompt_id"`
+	PromptTitle  *string  `json:"prompt_title,omitempty"`
+	MessageCount int      `json:"message_count"`
+	ModelID      *int64   `json:"model_id,omitempty"`
+	ModelName    *string  `json:"model_name,omitempty"`
+	Temperature  *float64 `json:"temperature,omitempty"`
 }
 
 type llmPendingAction struct {
@@ -70,7 +256,18 @@ type llmPendingAction struct {
 	Status       string
 }
 
-func (a *App) getLLMConfig() (*llmConfigRecord, error) {
+func normalizeLLMProtocol(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "openai", "openai-compatible", "openai_compatible", "chat-completions", "chat_completions":
+		return LLMProtocolOpenAICompatible, nil
+	case "anthropic", "anthropic-messages", "anthropic_messages", "claude":
+		return LLMProtocolAnthropic, nil
+	default:
+		return "", invalidBody(map[string]any{"path": "protocol", "message": "protocol 仅支持 openai-compatible 或 anthropic"})
+	}
+}
+
+func (a *App) getLegacyLLMConfig() (*llmConfigRecord, error) {
 	var rec llmConfigRecord
 	err := a.db.QueryRow(`SELECT base_url, model, api_key_enc, temperature FROM llm_config WHERE id = 1`).
 		Scan(&rec.BaseURL, &rec.Model, &rec.APIKeyEnc, &rec.Temperature)
@@ -80,7 +277,73 @@ func (a *App) getLLMConfig() (*llmConfigRecord, error) {
 	if err != nil {
 		return nil, err
 	}
+	rec.ID = 0
+	rec.Name = rec.Model
+	rec.Protocol = LLMProtocolOpenAICompatible
+	rec.TemperatureCustom = true
 	return &rec, nil
+}
+
+func (a *App) getLLMModelByID(id int64) (*llmConfigRecord, error) {
+	var rec llmConfigRecord
+	var isDefault int
+	var createdAt, updatedAt string
+	err := a.db.QueryRow(`SELECT m.id, m.name, COALESCE(c.protocol, m.protocol), COALESCE(c.base_url, m.base_url), m.model,
+		COALESCE(c.api_key_enc, m.api_key_enc), m.temperature, m.temperature_custom, m.is_default, m.created_at, m.updated_at,
+		COALESCE(m.channel_id, 0), COALESCE(c.name, ''), COALESCE(c.enabled, 1)
+		FROM llm_models m LEFT JOIN llm_channels c ON c.id = m.channel_id WHERE m.id = ?`, id).
+		Scan(&rec.ID, &rec.Name, &rec.Protocol, &rec.BaseURL, &rec.Model, &rec.APIKeyEnc, &rec.Temperature,
+			&rec.TemperatureCustom, &isDefault, &createdAt, &updatedAt, &rec.ChannelID, &rec.ChannelName, &rec.ChannelEnabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rec.Protocol = normalizeProtocolLoose(rec.Protocol)
+	return &rec, nil
+}
+
+func normalizeProtocolLoose(raw string) string {
+	if p, err := normalizeLLMProtocol(raw); err == nil {
+		return p
+	}
+	return LLMProtocolOpenAICompatible
+}
+
+func (a *App) getDefaultLLMModel() (*llmConfigRecord, error) {
+	var rec llmConfigRecord
+	var isDefault int
+	var createdAt, updatedAt string
+	err := a.db.QueryRow(`SELECT m.id, m.name, COALESCE(c.protocol, m.protocol), COALESCE(c.base_url, m.base_url), m.model,
+		COALESCE(c.api_key_enc, m.api_key_enc), m.temperature, m.temperature_custom, m.is_default, m.created_at, m.updated_at,
+		COALESCE(m.channel_id, 0), COALESCE(c.name, ''), COALESCE(c.enabled, 1)
+		FROM llm_models m LEFT JOIN llm_channels c ON c.id = m.channel_id
+		WHERE (m.channel_id IS NULL OR c.enabled = 1)
+		ORDER BY m.is_default DESC, m.id ASC LIMIT 1`).
+		Scan(&rec.ID, &rec.Name, &rec.Protocol, &rec.BaseURL, &rec.Model, &rec.APIKeyEnc, &rec.Temperature,
+			&rec.TemperatureCustom, &isDefault, &createdAt, &updatedAt, &rec.ChannelID, &rec.ChannelName, &rec.ChannelEnabled)
+	if err == nil {
+		rec.Protocol = normalizeProtocolLoose(rec.Protocol)
+		return &rec, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	var count int
+	if err := a.db.QueryRow(`SELECT COUNT(*) FROM llm_models`).Scan(&count); err != nil {
+		return nil, err
+	}
+	if count > 0 {
+		// Models exist but every channel is disabled: do not silently fall back to legacy config.
+		return nil, nil
+	}
+	return a.getLegacyLLMConfig()
+}
+
+// getLLMConfig returns the default model from an enabled channel (legacy single config as fallback).
+func (a *App) getLLMConfig() (*llmConfigRecord, error) {
+	return a.getDefaultLLMModel()
 }
 
 func normalizeLLMBaseURL(raw string) (string, error) {
@@ -95,6 +358,28 @@ func normalizeLLMBaseURL(raw string) (string, error) {
 	return strings.TrimRight(raw, "/"), nil
 }
 
+func keyTailFromEnc(a *App, enc string) *string {
+	if enc == "" {
+		return nil
+	}
+	if plain, err := a.decryptToken(enc); err == nil && len(plain) >= 4 {
+		tail := plain[len(plain)-4:]
+		return &tail
+	}
+	return nil
+}
+
+func (a *App) llmModelViewFromRecord(rec llmConfigRecord, settings llmTemperatureSettings, isDefault bool, createdAt, updatedAt string) LLMModelView {
+	view := LLMModelView{
+		ID: rec.ID, Name: rec.Name, Protocol: normalizeProtocolLoose(rec.Protocol), BaseURL: rec.BaseURL,
+		Model: rec.Model, APIKeySet: rec.APIKeyEnc != "", APIKeyTail: keyTailFromEnc(a, rec.APIKeyEnc),
+		Temperature: effectiveLLMTemperature(rec, settings), TemperatureCustom: rec.TemperatureCustom, IsDefault: isDefault,
+		ChannelID: rec.ChannelID, ChannelName: rec.ChannelName, ChannelEnabled: rec.ChannelEnabled,
+		CreatedAt: createdAt, UpdatedAt: updatedAt,
+	}
+	return view
+}
+
 func (a *App) llmConfigView() (LLMConfigView, error) {
 	rec, err := a.getLLMConfig()
 	if err != nil {
@@ -103,16 +388,548 @@ func (a *App) llmConfigView() (LLMConfigView, error) {
 	if rec == nil {
 		return LLMConfigView{Configured: false}, nil
 	}
-	view := LLMConfigView{Configured: true, BaseURL: rec.BaseURL, Model: rec.Model, APIKeySet: rec.APIKeyEnc != "", Temperature: rec.Temperature}
-	if plain, err := a.decryptToken(rec.APIKeyEnc); err == nil && len(plain) >= 4 {
-		tail := plain[len(plain)-4:]
-		view.APIKeyTail = &tail
+	if rec.ID > 0 {
+		rec.Temperature = effectiveLLMTemperature(*rec, a.getLLMTemperatureSettings())
+	}
+	view := LLMConfigView{
+		Configured: true, Protocol: normalizeProtocolLoose(rec.Protocol), BaseURL: rec.BaseURL,
+		Model: rec.Model, APIKeySet: rec.APIKeyEnc != "", APIKeyTail: keyTailFromEnc(a, rec.APIKeyEnc),
+		Temperature: rec.Temperature,
 	}
 	return view, nil
 }
 
+func (a *App) listLLMModels() ([]LLMModelView, error) {
+	settings := a.getLLMTemperatureSettings()
+	rows, err := a.db.Query(`SELECT m.id, m.name, COALESCE(c.protocol, m.protocol), COALESCE(c.base_url, m.base_url), m.model,
+		COALESCE(c.api_key_enc, m.api_key_enc), m.temperature, m.temperature_custom, m.is_default, m.created_at, m.updated_at,
+		COALESCE(m.channel_id, 0), COALESCE(c.name, ''), COALESCE(c.enabled, 1)
+		FROM llm_models m LEFT JOIN llm_channels c ON c.id = m.channel_id
+		ORDER BY m.is_default DESC, m.id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []LLMModelView{}
+	for rows.Next() {
+		var rec llmConfigRecord
+		var isDefault int
+		var createdAt, updatedAt string
+		if err := rows.Scan(&rec.ID, &rec.Name, &rec.Protocol, &rec.BaseURL, &rec.Model, &rec.APIKeyEnc, &rec.Temperature,
+			&rec.TemperatureCustom, &isDefault, &createdAt, &updatedAt, &rec.ChannelID, &rec.ChannelName, &rec.ChannelEnabled); err != nil {
+			return nil, err
+		}
+		rec.Protocol = normalizeProtocolLoose(rec.Protocol)
+		out = append(out, a.llmModelViewFromRecord(rec, settings, isDefault != 0, createdAt, updatedAt))
+	}
+	return out, rows.Err()
+}
+
+func (a *App) getLLMModelView(id int64) (LLMModelView, error) {
+	rec, err := a.getLLMModelByID(id)
+	if err != nil {
+		return LLMModelView{}, err
+	}
+	if rec == nil {
+		return LLMModelView{}, notFound()
+	}
+	var isDefault int
+	var createdAt, updatedAt string
+	if err := a.db.QueryRow(`SELECT is_default, created_at, updated_at FROM llm_models WHERE id = ?`, id).Scan(&isDefault, &createdAt, &updatedAt); err != nil {
+		return LLMModelView{}, err
+	}
+	return a.llmModelViewFromRecord(*rec, a.getLLMTemperatureSettings(), isDefault != 0, createdAt, updatedAt), nil
+}
+
+func channelNameFallback(name, base string) string {
+	name = strings.TrimSpace(name)
+	if name != "" {
+		return name
+	}
+	if u, err := url.Parse(base); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return "模型渠道"
+}
+
+func (a *App) getLLMChannelByID(id int64) (*llmChannelRecord, error) {
+	var rec llmChannelRecord
+	var enabled int
+	err := a.db.QueryRow(`SELECT id, name, protocol, base_url, api_key_enc, enabled, created_at, updated_at FROM llm_channels WHERE id = ?`, id).
+		Scan(&rec.ID, &rec.Name, &rec.Protocol, &rec.BaseURL, &rec.APIKeyEnc, &enabled, &rec.CreatedAt, &rec.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rec.Protocol = normalizeProtocolLoose(rec.Protocol)
+	rec.Enabled = enabled != 0
+	return &rec, nil
+}
+
+func (a *App) llmChannelViewFromRecord(rec llmChannelRecord, models []LLMModelView) LLMChannelView {
+	if models == nil {
+		models = []LLMModelView{}
+	}
+	return LLMChannelView{
+		ID: rec.ID, Name: rec.Name, Protocol: normalizeProtocolLoose(rec.Protocol), BaseURL: rec.BaseURL,
+		APIKeySet: rec.APIKeyEnc != "", APIKeyTail: keyTailFromEnc(a, rec.APIKeyEnc),
+		Enabled: rec.Enabled, Models: models, CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt,
+	}
+}
+
+func (a *App) listLLMChannels() ([]LLMChannelView, error) {
+	rows, err := a.db.Query(`SELECT id, name, protocol, base_url, api_key_enc, enabled, created_at, updated_at FROM llm_channels ORDER BY id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	channels := []llmChannelRecord{}
+	for rows.Next() {
+		var rec llmChannelRecord
+		var enabled int
+		if err := rows.Scan(&rec.ID, &rec.Name, &rec.Protocol, &rec.BaseURL, &rec.APIKeyEnc, &enabled, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		rec.Protocol = normalizeProtocolLoose(rec.Protocol)
+		rec.Enabled = enabled != 0
+		channels = append(channels, rec)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	_ = rows.Close()
+	models, err := a.listLLMModels()
+	if err != nil {
+		return nil, err
+	}
+	byChannel := map[int64][]LLMModelView{}
+	for _, model := range models {
+		if model.ChannelID > 0 {
+			byChannel[model.ChannelID] = append(byChannel[model.ChannelID], model)
+		}
+	}
+	out := make([]LLMChannelView, 0, len(channels))
+	for _, rec := range channels {
+		out = append(out, a.llmChannelViewFromRecord(rec, byChannel[rec.ID]))
+	}
+	return out, nil
+}
+
+func (a *App) saveLLMChannel(body map[string]any, editingID *int64) (LLMChannelView, error) {
+	var existing *llmChannelRecord
+	if editingID != nil {
+		rec, err := a.getLLMChannelByID(*editingID)
+		if err != nil {
+			return LLMChannelView{}, err
+		}
+		if rec == nil {
+			return LLMChannelView{}, notFound()
+		}
+		existing = rec
+	}
+	protocol := LLMProtocolOpenAICompatible
+	name := ""
+	base := ""
+	keyEnc := ""
+	enabled := true
+	if existing != nil {
+		protocol, name, base, keyEnc, enabled = normalizeProtocolLoose(existing.Protocol), existing.Name, existing.BaseURL, existing.APIKeyEnc, existing.Enabled
+	}
+	if v, ok := body["protocol"].(string); ok {
+		p, err := normalizeLLMProtocol(v)
+		if err != nil {
+			return LLMChannelView{}, err
+		}
+		protocol = p
+	}
+	if v, ok := body["name"].(string); ok {
+		name = strings.TrimSpace(v)
+	}
+	if v, ok := body["base_url"].(string); ok {
+		base = v
+	}
+	if v, ok := body["enabled"].(bool); ok {
+		enabled = v
+	}
+	var err error
+	base, err = normalizeLLMBaseURL(base)
+	if err != nil {
+		return LLMChannelView{}, err
+	}
+	if utf8.RuneCountInString(name) > 80 {
+		return LLMChannelView{}, invalidBody(map[string]any{"path": "name", "message": "渠道名称过长（最多 80 字）"})
+	}
+	if name == "" {
+		name = channelNameFallback("", base)
+	}
+	if rawKey, ok := body["api_key"].(string); ok && strings.TrimSpace(rawKey) != "" {
+		enc, err := a.encryptToken(strings.TrimSpace(rawKey))
+		if err != nil {
+			return LLMChannelView{}, apiErr(500, "token_enc_key_unavailable", "服务端加密密钥不可用：请确认 <DATA_DIR>/token-enc.key 可读写。")
+		}
+		keyEnc = enc
+	}
+	if keyEnc == "" {
+		return LLMChannelView{}, invalidBody(map[string]any{"path": "api_key", "message": "首次配置渠道必须填写 API Key"})
+	}
+	now := nowIso()
+	tx, err := a.db.Begin()
+	if err != nil {
+		return LLMChannelView{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var channelID int64
+	if editingID == nil {
+		res, err := tx.Exec(`INSERT INTO llm_channels (name, protocol, base_url, api_key_enc, enabled, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`, name, protocol, base, keyEnc, boolToInt(enabled), now, now)
+		if err != nil {
+			return LLMChannelView{}, err
+		}
+		channelID, err = res.LastInsertId()
+		if err != nil {
+			return LLMChannelView{}, err
+		}
+	} else {
+		channelID = *editingID
+		if _, err := tx.Exec(`UPDATE llm_channels SET name=?, protocol=?, base_url=?, api_key_enc=?, enabled=?, updated_at=? WHERE id=?`,
+			name, protocol, base, keyEnc, boolToInt(enabled), now, channelID); err != nil {
+			return LLMChannelView{}, err
+		}
+		// Keep redundant model columns in sync for legacy compatibility queries.
+		if _, err := tx.Exec(`UPDATE llm_models SET protocol=?, base_url=?, api_key_enc=?, updated_at=? WHERE channel_id=?`,
+			protocol, base, keyEnc, now, channelID); err != nil {
+			return LLMChannelView{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return LLMChannelView{}, err
+	}
+	channels, err := a.listLLMChannels()
+	if err != nil {
+		return LLMChannelView{}, err
+	}
+	for _, channel := range channels {
+		if channel.ID == channelID {
+			return channel, nil
+		}
+	}
+	return LLMChannelView{}, notFound()
+}
+
+func (a *App) deleteLLMChannel(id int64) error {
+	rec, err := a.getLLMChannelByID(id)
+	if err != nil {
+		return err
+	}
+	if rec == nil {
+		return notFound()
+	}
+	tx, err := a.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`UPDATE llm_conversations SET model_id = NULL WHERE model_id IN (SELECT id FROM llm_models WHERE channel_id = ?)`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM llm_models WHERE channel_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM llm_channels WHERE id = ?`, id); err != nil {
+		return err
+	}
+	if err := ensureDefaultLLMModelTx(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func ensureDefaultLLMModelTx(tx *sql.Tx) error {
+	var total int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM llm_models`).Scan(&total); err != nil {
+		return err
+	}
+	if total == 0 {
+		_, err := tx.Exec(`DELETE FROM llm_config WHERE id = 1`)
+		return err
+	}
+	var defaults int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM llm_models WHERE is_default = 1`).Scan(&defaults); err != nil {
+		return err
+	}
+	if defaults == 0 {
+		if _, err := tx.Exec(`UPDATE llm_models SET is_default = 1 WHERE id = (SELECT m.id FROM llm_models m LEFT JOIN llm_channels c ON c.id = m.channel_id WHERE (m.channel_id IS NULL OR c.enabled = 1) ORDER BY m.id ASC LIMIT 1)`); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func ensureLLMChannelTx(tx *sql.Tx, name, protocol, base, keyEnc, now string) (int64, error) {
+	var id int64
+	err := tx.QueryRow(`SELECT id FROM llm_channels WHERE protocol = ? AND base_url = ? AND api_key_enc = ? ORDER BY id ASC LIMIT 1`,
+		protocol, base, keyEnc).Scan(&id)
+	if err == nil {
+		return id, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	res, err := tx.Exec(`INSERT INTO llm_channels (name, protocol, base_url, api_key_enc, enabled, created_at, updated_at)
+		VALUES (?, ?, ?, ?, 1, ?, ?)`, channelNameFallback(name, base), protocol, base, keyEnc, now, now)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func (a *App) saveLLMModel(body map[string]any, editingID *int64) (LLMModelView, error) {
+	var existing *llmConfigRecord
+	var existingDefault bool
+	if editingID != nil {
+		rec, err := a.getLLMModelByID(*editingID)
+		if err != nil {
+			return LLMModelView{}, err
+		}
+		if rec == nil {
+			return LLMModelView{}, notFound()
+		}
+		existing = rec
+		var isDefault int
+		if err := a.db.QueryRow(`SELECT is_default FROM llm_models WHERE id = ?`, *editingID).Scan(&isDefault); err != nil {
+			return LLMModelView{}, err
+		}
+		existingDefault = isDefault != 0
+	}
+	settings := a.getLLMTemperatureSettings()
+	protocol := LLMProtocolOpenAICompatible
+	base := ""
+	model := ""
+	name := ""
+	temp := settings.DefaultTemperature
+	tempCustom := false
+	keyEnc := ""
+	isDefault := false
+	channelID := int64(0)
+	if existing != nil {
+		protocol, base, model, name, temp, tempCustom, keyEnc = normalizeProtocolLoose(existing.Protocol), existing.BaseURL, existing.Model, existing.Name, existing.Temperature, existing.TemperatureCustom, existing.APIKeyEnc
+		isDefault = existingDefault
+		channelID = existing.ChannelID
+	}
+	if v, ok := body["channel_id"]; ok && v != nil {
+		if f, ok := v.(float64); ok && f == float64(int64(f)) && f >= 1 {
+			channelID = int64(f)
+		} else if i, ok := v.(int64); ok && i >= 1 {
+			channelID = i
+		} else {
+			return LLMModelView{}, invalidBody(map[string]any{"path": "channel_id", "message": "channel_id 必须是正整数"})
+		}
+	}
+	var channel *llmChannelRecord
+	if channelID > 0 {
+		ch, err := a.getLLMChannelByID(channelID)
+		if err != nil {
+			return LLMModelView{}, err
+		}
+		if ch == nil {
+			return LLMModelView{}, invalidBody(map[string]any{"path": "channel_id", "message": "所属渠道不存在"})
+		}
+		channel = ch
+		protocol, base, keyEnc = normalizeProtocolLoose(ch.Protocol), ch.BaseURL, ch.APIKeyEnc
+	} else {
+		if v, ok := body["protocol"].(string); ok {
+			p, err := normalizeLLMProtocol(v)
+			if err != nil {
+				return LLMModelView{}, err
+			}
+			protocol = p
+		}
+		if v, ok := body["base_url"].(string); ok {
+			base = v
+		}
+		if rawKey, ok := body["api_key"].(string); ok && strings.TrimSpace(rawKey) != "" {
+			enc, err := a.encryptToken(strings.TrimSpace(rawKey))
+			if err != nil {
+				return LLMModelView{}, apiErr(500, "token_enc_key_unavailable", "服务端加密密钥不可用：请确认 <DATA_DIR>/token-enc.key 可读写。")
+			}
+			keyEnc = enc
+		}
+	}
+	if v, ok := body["model"].(string); ok {
+		model = strings.TrimSpace(v)
+	}
+	if v, ok := body["name"].(string); ok {
+		name = strings.TrimSpace(v)
+	}
+	if v, ok := body["temperature"]; ok {
+		if v == nil {
+			tempCustom = false
+		} else if f, ok := v.(float64); ok {
+			if err := validateLLMTemperature(settings, f); err != nil {
+				return LLMModelView{}, err
+			}
+			temp = f
+			tempCustom = true
+		} else {
+			return LLMModelView{}, invalidBody(map[string]any{"path": "temperature", "message": "必须是数字或 null（跟随全局默认）"})
+		}
+	}
+	if v, ok := body["temperature_custom"].(bool); ok {
+		if v {
+			if !tempCustom {
+				temp = settings.DefaultTemperature
+			}
+			tempCustom = true
+		} else {
+			tempCustom = false
+		}
+	}
+	if tempCustom {
+		if err := validateLLMTemperature(settings, temp); err != nil {
+			return LLMModelView{}, err
+		}
+	} else {
+		temp = settings.DefaultTemperature
+	}
+	if v, ok := body["is_default"].(bool); ok {
+		isDefault = v
+	}
+	var err error
+	base, err = normalizeLLMBaseURL(base)
+	if err != nil {
+		return LLMModelView{}, err
+	}
+	if model == "" {
+		return LLMModelView{}, invalidBody(map[string]any{"path": "model", "message": "模型名不能为空"})
+	}
+	if utf8.RuneCountInString(model) > 200 {
+		return LLMModelView{}, invalidBody(map[string]any{"path": "model", "message": "模型名过长（最多 200 字）"})
+	}
+	if name == "" {
+		name = model
+	}
+	if utf8.RuneCountInString(name) > 80 {
+		return LLMModelView{}, invalidBody(map[string]any{"path": "name", "message": "模型名称过长（最多 80 字）"})
+	}
+	if keyEnc == "" {
+		return LLMModelView{}, invalidBody(map[string]any{"path": "api_key", "message": "首次配置必须填写 API Key"})
+	}
+	now := nowIso()
+	tx, err := a.db.Begin()
+	if err != nil {
+		return LLMModelView{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if channelID == 0 {
+		// Legacy flat API: automatically create or reuse a channel matching protocol/base_url/key.
+		cid, err := ensureLLMChannelTx(tx, name, protocol, base, keyEnc, now)
+		if err != nil {
+			return LLMModelView{}, err
+		}
+		channelID = cid
+	}
+	_ = channel
+	var count int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM llm_models`).Scan(&count); err != nil {
+		return LLMModelView{}, err
+	}
+	if editingID == nil && count == 0 {
+		isDefault = true
+	}
+	if isDefault {
+		if _, err := tx.Exec(`UPDATE llm_models SET is_default = 0`); err != nil {
+			return LLMModelView{}, err
+		}
+	}
+	var modelID int64
+	if editingID == nil {
+		res, err := tx.Exec(`INSERT INTO llm_models (name, protocol, base_url, model, api_key_enc, temperature, temperature_custom, is_default, channel_id, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, name, protocol, base, model, keyEnc, temp, boolToInt(tempCustom), boolToInt(isDefault), channelID, now, now)
+		if err != nil {
+			return LLMModelView{}, err
+		}
+		modelID, err = res.LastInsertId()
+		if err != nil {
+			return LLMModelView{}, err
+		}
+	} else {
+		modelID = *editingID
+		if _, err := tx.Exec(`UPDATE llm_models SET name=?, protocol=?, base_url=?, model=?, api_key_enc=?, temperature=?, temperature_custom=?, is_default=?, channel_id=?, updated_at=? WHERE id=?`,
+			name, protocol, base, model, keyEnc, temp, boolToInt(tempCustom), boolToInt(isDefault), channelID, now, modelID); err != nil {
+			return LLMModelView{}, err
+		}
+	}
+	if err := ensureDefaultLLMModelTx(tx); err != nil {
+		return LLMModelView{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return LLMModelView{}, err
+	}
+	return a.getLLMModelView(modelID)
+}
+
+func boolToInt(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
+}
+
+func (a *App) setDefaultLLMModel(id int64) (LLMModelView, error) {
+	rec, err := a.getLLMModelByID(id)
+	if err != nil {
+		return LLMModelView{}, err
+	}
+	if rec == nil {
+		return LLMModelView{}, notFound()
+	}
+	tx, err := a.db.Begin()
+	if err != nil {
+		return LLMModelView{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`UPDATE llm_models SET is_default = 0`); err != nil {
+		return LLMModelView{}, err
+	}
+	if _, err := tx.Exec(`UPDATE llm_models SET is_default = 1, updated_at = ? WHERE id = ?`, nowIso(), id); err != nil {
+		return LLMModelView{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return LLMModelView{}, err
+	}
+	return a.getLLMModelView(id)
+}
+
+func (a *App) deleteLLMModel(id int64) error {
+	rec, err := a.getLLMModelByID(id)
+	if err != nil {
+		return err
+	}
+	if rec == nil {
+		return notFound()
+	}
+	tx, err := a.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`DELETE FROM llm_models WHERE id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE llm_conversations SET model_id = NULL WHERE model_id = ?`, id); err != nil {
+		return err
+	}
+	if err := ensureDefaultLLMModelTx(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (a *App) saveLLMConfig(body map[string]any) (LLMConfigView, error) {
-	existing, err := a.getLLMConfig()
+	existing, err := a.getLegacyLLMConfig()
 	if err != nil {
 		return LLMConfigView{}, err
 	}
@@ -137,15 +954,27 @@ func (a *App) saveLLMConfig(body map[string]any) (LLMConfigView, error) {
 	if model == "" {
 		return LLMConfigView{}, invalidBody(map[string]any{"path": "model", "message": "模型名不能为空"})
 	}
-	temp := 0.2
+	settings := a.getLLMTemperatureSettings()
+	temp := settings.DefaultTemperature
 	if existing != nil {
 		temp = existing.Temperature
 	}
 	if v, ok := body["temperature"].(float64); ok {
-		if v < 0 || v > 2 {
-			return LLMConfigView{}, invalidBody(map[string]any{"path": "temperature", "message": "temperature 必须在 0 到 2 之间"})
+		if err := validateLLMTemperature(settings, v); err != nil {
+			return LLMConfigView{}, err
 		}
 		temp = v
+	}
+	protocol := LLMProtocolOpenAICompatible
+	if existing != nil {
+		protocol = normalizeProtocolLoose(existing.Protocol)
+	}
+	if v, ok := body["protocol"].(string); ok {
+		p, err := normalizeLLMProtocol(v)
+		if err != nil {
+			return LLMConfigView{}, err
+		}
+		protocol = p
 	}
 	keyEnc := ""
 	if existing != nil {
@@ -161,12 +990,57 @@ func (a *App) saveLLMConfig(body map[string]any) (LLMConfigView, error) {
 	if keyEnc == "" {
 		return LLMConfigView{}, invalidBody(map[string]any{"path": "api_key", "message": "首次配置必须填写 API Key"})
 	}
-	_, err = a.db.Exec(`INSERT INTO llm_config (id, base_url, model, api_key_enc, temperature, updated_at)
+	now := nowIso()
+	tx, err := a.db.Begin()
+	if err != nil {
+		return LLMConfigView{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`INSERT INTO llm_config (id, base_url, model, api_key_enc, temperature, updated_at)
 		VALUES (1, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET base_url=excluded.base_url, model=excluded.model,
 		api_key_enc=excluded.api_key_enc, temperature=excluded.temperature, updated_at=excluded.updated_at`,
-		base, model, keyEnc, temp, nowIso())
-	if err != nil {
+		base, model, keyEnc, temp, now); err != nil {
+		return LLMConfigView{}, err
+	}
+	// Keep the legacy single-config endpoint consistent with the default channel/model row.
+	var modelID, channelID int64
+	err = tx.QueryRow(`SELECT m.id, COALESCE(m.channel_id, 0) FROM llm_models m WHERE m.is_default = 1 ORDER BY m.id ASC LIMIT 1`).Scan(&modelID, &channelID)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = tx.QueryRow(`SELECT m.id, COALESCE(m.channel_id, 0) FROM llm_models m ORDER BY m.id ASC LIMIT 1`).Scan(&modelID, &channelID)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		channelID, err = ensureLLMChannelTx(tx, model, protocol, base, keyEnc, now)
+		if err != nil {
+			return LLMConfigView{}, err
+		}
+		if _, err := tx.Exec(`INSERT INTO llm_models (name, protocol, base_url, model, api_key_enc, temperature, temperature_custom, is_default, channel_id, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?)`, model, protocol, base, model, keyEnc, temp, channelID, now, now); err != nil {
+			return LLMConfigView{}, err
+		}
+	} else if err != nil {
+		return LLMConfigView{}, err
+	} else {
+		if channelID == 0 {
+			channelID, err = ensureLLMChannelTx(tx, model, protocol, base, keyEnc, now)
+			if err != nil {
+				return LLMConfigView{}, err
+			}
+		} else {
+			if _, err := tx.Exec(`UPDATE llm_channels SET protocol=?, base_url=?, api_key_enc=?, updated_at=? WHERE id=?`,
+				protocol, base, keyEnc, now, channelID); err != nil {
+				return LLMConfigView{}, err
+			}
+		}
+		if _, err := tx.Exec(`UPDATE llm_models SET protocol=?, base_url=?, model=?, api_key_enc=?, temperature=?, temperature_custom=1, is_default=1, channel_id=?, updated_at=? WHERE id=?`,
+			protocol, base, model, keyEnc, temp, channelID, now, modelID); err != nil {
+			return LLMConfigView{}, err
+		}
+		if _, err := tx.Exec(`UPDATE llm_models SET is_default = CASE WHEN id = ? THEN 1 ELSE 0 END`, modelID); err != nil {
+			return LLMConfigView{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
 		return LLMConfigView{}, err
 	}
 	return a.llmConfigView()
@@ -177,6 +1051,33 @@ func llmEndpoint(base string) string {
 		return base
 	}
 	return strings.TrimRight(base, "/") + "/chat/completions"
+}
+
+func anthropicEndpoint(base string) string {
+	b := strings.TrimRight(strings.TrimSpace(base), "/")
+	if strings.HasSuffix(b, "/messages") {
+		return b
+	}
+	if strings.HasSuffix(b, "/v1") {
+		return b + "/messages"
+	}
+	return b + "/v1/messages"
+}
+
+func llmEndpointFor(protocol, base string) string {
+	if normalizeProtocolLoose(protocol) == LLMProtocolAnthropic {
+		return anthropicEndpoint(base)
+	}
+	return llmEndpoint(base)
+}
+
+func setLLMHeaders(req *http.Request, protocol, key string) {
+	if normalizeProtocolLoose(protocol) == LLMProtocolAnthropic {
+		req.Header.Set("x-api-key", key)
+		req.Header.Set("anthropic-version", "2023-06-01")
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
 }
 
 func llmHTTPError(status int, body string) string {
@@ -343,16 +1244,57 @@ func (a *App) saveAssistantSettings(body map[string]any) (AssistantSettingsView,
 }
 
 func (a *App) testLLM(body map[string]any) (map[string]any, error) {
-	rec, err := a.getLLMConfig()
-	if err != nil {
-		return nil, err
+	var rec *llmConfigRecord
+	if rawChannel, ok := body["channel_id"].(float64); ok && rawChannel >= 1 {
+		ch, err := a.getLLMChannelByID(int64(rawChannel))
+		if err != nil {
+			return nil, err
+		}
+		if ch == nil {
+			return map[string]any{"ok": false, "message": "要测试的渠道不存在，请刷新后重试。"}, nil
+		}
+		rec = &llmConfigRecord{
+			Name: ch.Name, Protocol: ch.Protocol, BaseURL: ch.BaseURL, APIKeyEnc: ch.APIKeyEnc,
+			Temperature: 0.2, ChannelID: ch.ID, ChannelName: ch.Name, ChannelEnabled: ch.Enabled,
+		}
+	} else if rawID, ok := body["model_id"].(float64); ok && rawID >= 1 {
+		found, err := a.getLLMModelByID(int64(rawID))
+		if err != nil {
+			return nil, err
+		}
+		if found == nil {
+			return map[string]any{"ok": false, "message": "要测试的模型配置不存在，请刷新后重试。"}, nil
+		}
+		rec = found
+	} else {
+		found, err := a.getLLMConfig()
+		if err != nil {
+			return nil, err
+		}
+		rec = found
 	}
-	base, model, key, temp := "", "", "", 0.2
+	settings := a.getLLMTemperatureSettings()
+	base, model, key, protocol := "", "", "", LLMProtocolOpenAICompatible
+	temp := settings.DefaultTemperature
 	if rec != nil {
-		base, model, temp = rec.BaseURL, rec.Model, rec.Temperature
+		base, model, protocol = rec.BaseURL, rec.Model, normalizeProtocolLoose(rec.Protocol)
+		temp = effectiveLLMTemperature(*rec, settings)
 		if plain, err := a.decryptToken(rec.APIKeyEnc); err == nil {
 			key = plain
 		}
+	}
+	if v, ok := body["temperature"].(float64); ok {
+		if err := validateLLMTemperature(settings, v); err != nil {
+			return map[string]any{"ok": false, "message": fmt.Sprintf("温度必须在 %g 到 %g 之间。", settings.MinTemperature, settings.MaxTemperature)}, nil
+		}
+		temp = v
+	}
+	if v, ok := body["protocol"].(string); ok && strings.TrimSpace(v) != "" {
+		p, err := normalizeLLMProtocol(v)
+		if err != nil {
+			return map[string]any{"ok": false, "message": "协议类型不正确：仅支持 OpenAI 兼容或 Anthropic Messages。"}, nil
+		}
+		protocol = p
 	}
 	if v, ok := body["base_url"].(string); ok && strings.TrimSpace(v) != "" {
 		base = strings.TrimSpace(v)
@@ -366,21 +1308,33 @@ func (a *App) testLLM(body map[string]any) (map[string]any, error) {
 	if base == "" || model == "" || key == "" {
 		return map[string]any{"ok": false, "message": "请先填写完整的 Base URL、API Key 与模型名。"}, nil
 	}
-	base, err = normalizeLLMBaseURL(base)
+	base, err := normalizeLLMBaseURL(base)
 	if err != nil {
 		return map[string]any{"ok": false, "message": "Base URL 格式不正确。"}, nil
 	}
-	payload := map[string]any{
-		"model":       model,
-		"temperature": temp,
-		"max_tokens":  8,
-		"messages":    []map[string]any{{"role": "user", "content": "ping"}},
+	var payload map[string]any
+	if protocol == LLMProtocolAnthropic {
+		payload = map[string]any{
+			"model": model, "max_tokens": 8, "temperature": temp,
+			"messages": []map[string]any{{"role": "user", "content": "ping"}},
+		}
+	} else {
+		payload = map[string]any{
+			"model":       model,
+			"temperature": temp,
+			"max_tokens":  8,
+			"messages":    []map[string]any{{"role": "user", "content": "ping"}},
+		}
 	}
 	raw, _ := json.Marshal(payload)
 	start := time.Now()
-	req, _ := http.NewRequest(http.MethodPost, llmEndpoint(base), bytes.NewReader(raw))
+	req, err := http.NewRequest(http.MethodPost, llmEndpointFor(protocol, base), bytes.NewReader(raw))
+	if err != nil {
+		return map[string]any{"ok": false, "message": "模型接口地址不正确。"}, nil
+	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Accept", "application/json")
+	setLLMHeaders(req, protocol, key)
 	client := &http.Client{Timeout: 25 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -390,9 +1344,9 @@ func (a *App) testLLM(body map[string]any) (map[string]any, error) {
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	latency := time.Since(start).Milliseconds()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return map[string]any{"ok": false, "message": llmHTTPError(resp.StatusCode, string(respBody)), "latency_ms": latency}, nil
+		return map[string]any{"ok": false, "message": llmHTTPError(resp.StatusCode, string(respBody)), "latency_ms": latency, "protocol": protocol, "endpoint": llmEndpointFor(protocol, base)}, nil
 	}
-	return map[string]any{"ok": true, "message": "连接成功，模型已响应。", "model": model, "latency_ms": latency}, nil
+	return map[string]any{"ok": true, "message": "连接成功，模型已响应。", "model": model, "protocol": protocol, "endpoint": llmEndpointFor(protocol, base), "latency_ms": latency}, nil
 }
 
 func (a *App) llmToolsPayload() []map[string]any {
@@ -497,8 +1451,8 @@ func (a *App) pruneConversationMessages(convID string, maxMessages int) {
 
 func (a *App) listLLMConversations(promptID *int64) ([]llmConversation, error) {
 	query := `SELECT c.id, c.title, c.created_at, c.updated_at, c.prompt_id, p.title,
-		(SELECT COUNT(*) FROM llm_messages m WHERE m.conversation_id = c.id)
-		FROM llm_conversations c LEFT JOIN prompts p ON p.id = c.prompt_id`
+		(SELECT COUNT(*) FROM llm_messages m WHERE m.conversation_id = c.id), c.model_id, lm.name, c.temperature
+		FROM llm_conversations c LEFT JOIN prompts p ON p.id = c.prompt_id LEFT JOIN llm_models lm ON lm.id = c.model_id`
 	args := []any{}
 	if promptID != nil {
 		query += ` WHERE c.prompt_id = ?`
@@ -515,9 +1469,18 @@ func (a *App) listLLMConversations(promptID *int64) ([]llmConversation, error) {
 		var c llmConversation
 		var pid sql.NullInt64
 		var ptitle sql.NullString
-		if rows.Scan(&c.ID, &c.Title, &c.CreatedAt, &c.UpdatedAt, &pid, &ptitle, &c.MessageCount) == nil {
+		var mid sql.NullInt64
+		var mname sql.NullString
+		var temp sql.NullFloat64
+		if rows.Scan(&c.ID, &c.Title, &c.CreatedAt, &c.UpdatedAt, &pid, &ptitle, &c.MessageCount, &mid, &mname, &temp) == nil {
 			c.PromptID = nullInt(pid)
 			c.PromptTitle = nullStr(ptitle)
+			c.ModelID = nullInt(mid)
+			c.ModelName = nullStr(mname)
+			if temp.Valid {
+				v := temp.Float64
+				c.Temperature = &v
+			}
 			out = append(out, c)
 		}
 	}
@@ -696,6 +1659,9 @@ type llmStreamResult struct {
 }
 
 func (a *App) callLLMStream(rec llmConfigRecord, messages []map[string]any, onDelta func(string), onToolCallPartial func()) (llmStreamResult, error) {
+	if normalizeProtocolLoose(rec.Protocol) == LLMProtocolAnthropic {
+		return a.callAnthropicStream(rec, messages, onDelta, onToolCallPartial)
+	}
 	key, err := a.decryptToken(rec.APIKeyEnc)
 	if err != nil {
 		return llmStreamResult{}, apiErr(500, "token_enc_key_unavailable", "模型 API Key 解密失败，请检查 <DATA_DIR>/token-enc.key 或重新配置模型。")
@@ -830,6 +1796,275 @@ func (a *App) callLLMStream(rec llmConfigRecord, messages []map[string]any, onDe
 		}
 		tc.Function.Name = pc.name
 		tc.Function.Arguments = pc.args.String()
+		result.ToolCalls = append(result.ToolCalls, tc)
+	}
+	return result, nil
+}
+
+func anthropicToolsPayload(tools []map[string]any) []map[string]any {
+	out := make([]map[string]any, 0, len(tools))
+	for _, t := range tools {
+		fn, _ := t["function"].(map[string]any)
+		if fn == nil {
+			continue
+		}
+		out = append(out, map[string]any{
+			"name": fn["name"], "description": fn["description"], "input_schema": fn["parameters"],
+		})
+	}
+	return out
+}
+
+func asToolCalls(v any) []llmToolCall {
+	switch calls := v.(type) {
+	case []llmToolCall:
+		return calls
+	case []map[string]any:
+		raw, _ := json.Marshal(calls)
+		var out []llmToolCall
+		_ = json.Unmarshal(raw, &out)
+		return out
+	default:
+		raw, _ := json.Marshal(v)
+		var out []llmToolCall
+		_ = json.Unmarshal(raw, &out)
+		return out
+	}
+}
+
+// convertAnthropicMessages converts internal OpenAI-style message maps into Anthropic Messages API payload.
+func convertAnthropicMessages(messages []map[string]any) (string, []map[string]any) {
+	var systemParts []string
+	out := []map[string]any{}
+	appendBlocks := func(role string, blocks []map[string]any) {
+		if len(blocks) == 0 {
+			return
+		}
+		if n := len(out); n > 0 && out[n-1]["role"] == role {
+			existing, _ := out[n-1]["content"].([]map[string]any)
+			out[n-1]["content"] = append(existing, blocks...)
+			return
+		}
+		out = append(out, map[string]any{"role": role, "content": blocks})
+	}
+	for _, m := range messages {
+		role, _ := m["role"].(string)
+		content, _ := m["content"].(string)
+		switch role {
+		case "system":
+			if strings.TrimSpace(content) != "" {
+				systemParts = append(systemParts, content)
+			}
+		case "user":
+			appendBlocks("user", []map[string]any{{"type": "text", "text": content}})
+		case "assistant":
+			blocks := []map[string]any{}
+			if strings.TrimSpace(content) != "" {
+				blocks = append(blocks, map[string]any{"type": "text", "text": content})
+			}
+			for _, tc := range asToolCalls(m["tool_calls"]) {
+				blocks = append(blocks, map[string]any{
+					"type": "tool_use", "id": tc.ID, "name": tc.Function.Name, "input": parseArgs(tc.Function.Arguments),
+				})
+			}
+			if len(blocks) == 0 {
+				blocks = append(blocks, map[string]any{"type": "text", "text": ""})
+			}
+			appendBlocks("assistant", blocks)
+		case "tool":
+			callID, _ := m["tool_call_id"].(string)
+			appendBlocks("user", []map[string]any{{"type": "tool_result", "tool_use_id": callID, "content": content}})
+		}
+	}
+	return strings.Join(systemParts, "\n\n"), out
+}
+
+func (a *App) callAnthropicStream(rec llmConfigRecord, messages []map[string]any, onDelta func(string), onToolCallPartial func()) (llmStreamResult, error) {
+	key, err := a.decryptToken(rec.APIKeyEnc)
+	if err != nil {
+		return llmStreamResult{}, apiErr(500, "token_enc_key_unavailable", "模型 API Key 解密失败，请检查 <DATA_DIR>/token-enc.key 或重新配置模型。")
+	}
+	system, converted := convertAnthropicMessages(messages)
+	payload := map[string]any{
+		"model":       rec.Model,
+		"max_tokens":  4096,
+		"temperature": rec.Temperature,
+		"messages":    converted,
+		"stream":      true,
+	}
+	if system != "" {
+		payload["system"] = system
+	}
+	tools := anthropicToolsPayload(a.llmToolsPayload())
+	if len(tools) > 0 {
+		payload["tools"] = tools
+		payload["tool_choice"] = map[string]any{"type": "auto"}
+	}
+	raw, _ := json.Marshal(payload)
+	req, err := http.NewRequest(http.MethodPost, anthropicEndpoint(rec.BaseURL), bytes.NewReader(raw))
+	if err != nil {
+		return llmStreamResult{}, apiErr(400, "invalid_llm_config", "模型 Base URL 不正确。")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream, application/json")
+	req.Header.Set("anthropic-version", "2023-06-01")
+	req.Header.Set("x-api-key", key)
+	client := &http.Client{Timeout: 120 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return llmStreamResult{}, &AppError{Status: 502, Code: "llm_network", Message: "无法连接模型服务：" + err.Error()}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+		return llmStreamResult{}, &AppError{Status: 502, Code: "llm_upstream", Message: llmHTTPError(resp.StatusCode, string(body))}
+	}
+	if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "application/json") {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+		var parsed struct {
+			Content []struct {
+				Type  string          `json:"type"`
+				Text  string          `json:"text"`
+				ID    string          `json:"id"`
+				Name  string          `json:"name"`
+				Input json.RawMessage `json:"input"`
+			} `json:"content"`
+			Error any `json:"error"`
+		}
+		if err := json.Unmarshal(body, &parsed); err != nil {
+			return llmStreamResult{}, &AppError{Status: 502, Code: "llm_upstream", Message: "模型服务返回了无法解析的响应。"}
+		}
+		result := llmStreamResult{}
+		for _, block := range parsed.Content {
+			switch block.Type {
+			case "text":
+				if block.Text != "" {
+					result.Content += block.Text
+					if onDelta != nil {
+						onDelta(block.Text)
+					}
+				}
+			case "tool_use":
+				args := strings.TrimSpace(string(block.Input))
+				if args == "" || args == "null" {
+					args = "{}"
+				}
+				tc := llmToolCall{ID: block.ID, Type: "function"}
+				if tc.ID == "" {
+					tc.ID = "call_" + randomToken(6)
+				}
+				tc.Function.Name = block.Name
+				tc.Function.Arguments = args
+				result.ToolCalls = append(result.ToolCalls, tc)
+			}
+		}
+		if result.Content == "" && len(result.ToolCalls) == 0 {
+			return llmStreamResult{}, &AppError{Status: 502, Code: "llm_upstream", Message: "模型服务没有返回任何结果。"}
+		}
+		return result, nil
+	}
+	result := llmStreamResult{}
+	type partialBlock struct {
+		kind, id, name string
+		args           strings.Builder
+	}
+	blocks := map[int]*partialBlock{}
+	order := []int{}
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if data == "" || data == "[DONE]" {
+			continue
+		}
+		var event struct {
+			Type    string `json:"type"`
+			Index   int    `json:"index"`
+			Message struct {
+				Content []struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"message"`
+			ContentBlock struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"content_block"`
+			Delta struct {
+				Type        string `json:"type"`
+				Text        string `json:"text"`
+				PartialJSON string `json:"partial_json"`
+			} `json:"delta"`
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(data), &event); err != nil {
+			continue
+		}
+		switch event.Type {
+		case "content_block_start":
+			pb := &partialBlock{kind: event.ContentBlock.Type, id: event.ContentBlock.ID, name: event.ContentBlock.Name}
+			blocks[event.Index] = pb
+			if event.ContentBlock.Type == "tool_use" {
+				order = append(order, event.Index)
+			}
+			if event.ContentBlock.Type == "text" && event.ContentBlock.Text != "" {
+				result.Content += event.ContentBlock.Text
+				if onDelta != nil {
+					onDelta(event.ContentBlock.Text)
+				}
+			}
+		case "content_block_delta":
+			pb, ok := blocks[event.Index]
+			if !ok {
+				pb = &partialBlock{}
+				blocks[event.Index] = pb
+			}
+			if event.Delta.Type == "text_delta" && event.Delta.Text != "" {
+				result.Content += event.Delta.Text
+				if onDelta != nil {
+					onDelta(event.Delta.Text)
+				}
+			}
+			if event.Delta.Type == "input_json_delta" && event.Delta.PartialJSON != "" {
+				pb.args.WriteString(event.Delta.PartialJSON)
+				if onToolCallPartial != nil {
+					onToolCallPartial()
+				}
+			}
+		case "error":
+			msg := event.Error.Message
+			if msg == "" {
+				msg = "模型服务返回错误"
+			}
+			return llmStreamResult{}, &AppError{Status: 502, Code: "llm_upstream", Message: msg}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return llmStreamResult{}, &AppError{Status: 502, Code: "llm_network", Message: "读取模型流式响应失败：" + err.Error()}
+	}
+	for _, idx := range order {
+		pb := blocks[idx]
+		if pb == nil || pb.name == "" {
+			continue
+		}
+		args := strings.TrimSpace(pb.args.String())
+		if args == "" {
+			args = "{}"
+		}
+		tc := llmToolCall{ID: pb.id, Type: "function"}
+		if tc.ID == "" {
+			tc.ID = "call_" + randomToken(6)
+		}
+		tc.Function.Name = pb.name
+		tc.Function.Arguments = args
 		result.ToolCalls = append(result.ToolCalls, tc)
 	}
 	return result, nil
@@ -973,15 +2208,12 @@ func (a *App) runAgentLoop(w http.ResponseWriter, flusher http.Flusher, convID s
 }
 
 func (a *App) handleLLMChat(w http.ResponseWriter, r *http.Request) {
-	rec, err := a.getLLMConfig()
-	if err != nil || rec == nil {
-		writeJSONStatus(w, 400, map[string]any{"error": "llm_not_configured", "message": "尚未配置大模型，请先到「管理 → 模型配置」填写 Base URL、API Key 与模型名。"})
-		return
-	}
 	var body struct {
-		ConversationID string `json:"conversation_id"`
-		Message        string `json:"message"`
-		PromptID       *int64 `json:"prompt_id"`
+		ConversationID string   `json:"conversation_id"`
+		Message        string   `json:"message"`
+		PromptID       *int64   `json:"prompt_id"`
+		ModelID        *int64   `json:"model_id"`
+		Temperature    *float64 `json:"temperature"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSONStatus(w, 400, map[string]any{"error": "invalid_body"})
@@ -992,8 +2224,42 @@ func (a *App) handleLLMChat(w http.ResponseWriter, r *http.Request) {
 		writeJSONStatus(w, 400, map[string]any{"error": "invalid_body", "message": "消息不能为空"})
 		return
 	}
+	if body.Temperature != nil {
+		settings := a.getLLMTemperatureSettings()
+		if err := validateLLMTemperature(settings, *body.Temperature); err != nil {
+			writeJSONStatus(w, 400, map[string]any{"error": "invalid_body", "message": temperatureRangeMessage(settings)})
+			return
+		}
+	}
+	var explicitModel *llmConfigRecord
+	if body.ModelID != nil && *body.ModelID > 0 {
+		found, err := a.getLLMModelByID(*body.ModelID)
+		if err != nil {
+			writeJSONStatus(w, 500, map[string]any{"error": "internal_error"})
+			return
+		}
+		if found == nil {
+			writeJSONStatus(w, 400, map[string]any{"error": "llm_model_not_found", "message": "选择的模型配置不存在，请刷新模型列表。"})
+			return
+		}
+		if found.ChannelID > 0 && !found.ChannelEnabled {
+			writeJSONStatus(w, 400, map[string]any{"error": "llm_channel_disabled", "message": "所选渠道已停用，请启用渠道或选择其他模型。"})
+			return
+		}
+		explicitModel = found
+	}
 	convID := body.ConversationID
+	var convModelID sql.NullInt64
+	var convTemperature sql.NullFloat64
 	if convID == "" {
+		if explicitModel == nil {
+			defaultRec, err := a.getLLMConfig()
+			if err != nil || defaultRec == nil {
+				writeJSONStatus(w, 400, map[string]any{"error": "llm_not_configured", "message": "尚未配置可用的大模型，请先到「管理 → 模型配置」添加并启用渠道。"})
+				return
+			}
+			explicitModel = defaultRec
+		}
 		title := body.Message
 		if body.PromptID != nil {
 			if p, err := a.getPrompt(*body.PromptID); err == nil && p != nil {
@@ -1016,34 +2282,69 @@ func (a *App) handleLLMChat(w http.ResponseWriter, r *http.Request) {
 		}
 		convID = conv.ID
 	} else {
-		var one string
-		if err := a.db.QueryRow(`SELECT id FROM llm_conversations WHERE id = ?`, convID).Scan(&one); errors.Is(err, sql.ErrNoRows) {
+		if err := a.db.QueryRow(`SELECT model_id, temperature FROM llm_conversations WHERE id = ?`, convID).Scan(&convModelID, &convTemperature); errors.Is(err, sql.ErrNoRows) {
 			writeJSONStatus(w, 404, map[string]any{"error": "not_found"})
 			return
+		} else if err != nil {
+			writeJSONStatus(w, 500, map[string]any{"error": "internal_error"})
+			return
 		}
+	}
+	rec := explicitModel
+	if rec == nil && convModelID.Valid {
+		found, err := a.getLLMModelByID(convModelID.Int64)
+		if err == nil && found != nil && (found.ChannelID == 0 || found.ChannelEnabled) {
+			rec = found
+		}
+	}
+	if rec == nil {
+		found, err := a.getLLMConfig()
+		if err != nil || found == nil {
+			writeJSONStatus(w, 400, map[string]any{"error": "llm_not_configured", "message": "尚未配置可用的大模型，请先到「管理 → 模型配置」添加并启用渠道。"})
+			return
+		}
+		rec = found
+	}
+	temperatureSettings := a.getLLMTemperatureSettings()
+	effTemp := effectiveLLMTemperature(*rec, temperatureSettings)
+	if convTemperature.Valid {
+		effTemp = clampFloat(convTemperature.Float64, temperatureSettings.MinTemperature, temperatureSettings.MaxTemperature)
+	}
+	if body.Temperature != nil {
+		effTemp = *body.Temperature
+	}
+	effTemp = clampFloat(effTemp, temperatureSettings.MinTemperature, temperatureSettings.MaxTemperature)
+	if rec.ID > 0 {
+		_, _ = a.db.Exec(`UPDATE llm_conversations SET model_id = ?, temperature = ?, updated_at = ? WHERE id = ?`, rec.ID, effTemp, nowIso(), convID)
+	} else {
+		_, _ = a.db.Exec(`UPDATE llm_conversations SET temperature = ?, updated_at = ? WHERE id = ?`, effTemp, nowIso(), convID)
 	}
 	if _, err := a.appendLLMMessage(convID, "user", body.Message, nil, "", ""); err != nil {
 		writeJSONStatus(w, 500, map[string]any{"error": "internal_error"})
 		return
 	}
 	flusher, _ := sseStart(w)
-	sseWrite(w, flusher, "meta", map[string]any{"conversation_id": convID})
+	meta := map[string]any{"conversation_id": convID, "temperature": effTemp}
+	if rec.ID > 0 {
+		meta["model_id"] = rec.ID
+		meta["model"] = rec.Model
+		meta["protocol"] = normalizeProtocolLoose(rec.Protocol)
+		meta["channel_id"] = rec.ChannelID
+	}
+	sseWrite(w, flusher, "meta", meta)
 	principal := PrincipalFromContext(r)
 	if principal == nil {
 		principal = &Principal{Kind: "session", Username: "admin", Channel: "session", Scope: "write"}
 	}
-	a.runAgentLoop(w, flusher, convID, *rec, *principal)
+	runRec := *rec
+	runRec.Temperature = effTemp
+	a.runAgentLoop(w, flusher, convID, runRec, *principal)
 }
 
 func (a *App) handleLLMAction(w http.ResponseWriter, r *http.Request, actionID string, approve bool) {
-	rec, err := a.getLLMConfig()
-	if err != nil || rec == nil {
-		writeJSONStatus(w, 400, map[string]any{"error": "llm_not_configured"})
-		return
-	}
 	var action llmPendingAction
 	var resolved sql.NullString
-	err = a.db.QueryRow(`SELECT id, conversation_id, tool_name, arguments_json, tool_call_id, status FROM llm_pending_actions WHERE id = ?`, actionID).
+	err := a.db.QueryRow(`SELECT id, conversation_id, tool_name, arguments_json, tool_call_id, status FROM llm_pending_actions WHERE id = ?`, actionID).
 		Scan(&action.ID, &action.Conversation, &action.ToolName, &action.Arguments, &action.ToolCallID, &action.Status)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeJSONStatus(w, 404, map[string]any{"error": "not_found"})
@@ -1052,6 +2353,27 @@ func (a *App) handleLLMAction(w http.ResponseWriter, r *http.Request, actionID s
 	if err != nil {
 		writeJSONStatus(w, 500, map[string]any{"error": "internal_error"})
 		return
+	}
+	var rec *llmConfigRecord
+	var convModelID sql.NullInt64
+	var convTemperature sql.NullFloat64
+	if err := a.db.QueryRow(`SELECT model_id, temperature FROM llm_conversations WHERE id = ?`, action.Conversation).Scan(&convModelID, &convTemperature); err == nil && convModelID.Valid {
+		if found, err := a.getLLMModelByID(convModelID.Int64); err == nil && found != nil && (found.ChannelID == 0 || found.ChannelEnabled) {
+			rec = found
+		}
+	}
+	if rec == nil {
+		found, err := a.getLLMConfig()
+		if err != nil || found == nil {
+			writeJSONStatus(w, 400, map[string]any{"error": "llm_not_configured"})
+			return
+		}
+		rec = found
+	}
+	temperatureSettings := a.getLLMTemperatureSettings()
+	rec.Temperature = effectiveLLMTemperature(*rec, temperatureSettings)
+	if convTemperature.Valid {
+		rec.Temperature = clampFloat(convTemperature.Float64, temperatureSettings.MinTemperature, temperatureSettings.MaxTemperature)
 	}
 	if action.Status != "pending" {
 		writeJSONStatus(w, 409, map[string]any{"error": "action_resolved", "message": "该操作已经处理过。"})

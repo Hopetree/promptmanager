@@ -10,8 +10,8 @@ interface TagPanelProps {
 
 /**
  * 标签筛选（FR-50 / D-24）：**胶囊云**（参考 PromptHub）——
- * 浅灰底圆角胶囊 + `#` 前缀 + 深灰字，`flex-wrap` 流式换行；标题行右侧显示 `全部 N`。
- * **不显示任何计数**（徽标/数字），需要时只用 `title` tooltip；**不提供增删改**（标签随 prompt 编辑产生/清理）。
+ * 浅灰底圆角胶囊 + `#` 前缀 + 深灰字，`flex-wrap` 流式换行；每个标签只保留自身的条目计数。
+ * 标题行不再重复展示标签总数；**不提供增删改**（标签随 prompt 编辑产生/清理）。
  * 锚点：容器 `pm-tag-cloud`、每个胶囊 `pm-tag-chip`。
  */
 export default function TagPanel({ tags, selected, onSelect }: TagPanelProps) {
@@ -23,11 +23,6 @@ export default function TagPanel({ tags, selected, onSelect }: TagPanelProps) {
           <TagsOutlined />
           标签
         </Space>
-      }
-      extra={
-        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          全部 {tags.length}
-        </Typography.Text>
       }
       styles={{ body: { padding: 8 } }}
     >
@@ -49,6 +44,7 @@ export default function TagPanel({ tags, selected, onSelect }: TagPanelProps) {
                 onClick={() => onSelect(active ? null : tag.name)}
               >
                 #{tag.name}
+                <span className="pm-tag-count">{tag.count}</span>
               </span>
             );
           })}

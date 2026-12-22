@@ -16,6 +16,13 @@ func TestRenderMarkdownFormatsAndSanitizes(t *testing.T) {
 	if strings.Contains(got, "<script") || strings.Contains(got, "javascript:") {
 		t.Fatalf("dangerous html survived sanitization:\n%s", got)
 	}
+	varHighlight := renderMarkdown("你好 {{name}} 与 {{tone | default(专业)}}，`{{inline}}`\n\n```\n{{in_code}}\n```")
+	if !strings.Contains(varHighlight, `<span class="pm-var">{{name}}</span>`) {
+		t.Fatalf("template variable not highlighted:\n%s", varHighlight)
+	}
+	if strings.Contains(varHighlight, `<span class="pm-var">{{in_code}}</span>`) || strings.Contains(varHighlight, `<span class="pm-var">{{inline}}</span>`) {
+		t.Fatalf("template variable highlighted inside code:\n%s", varHighlight)
+	}
 }
 
 func BenchmarkRenderMarkdownSmall(b *testing.B) {

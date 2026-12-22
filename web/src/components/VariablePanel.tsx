@@ -116,8 +116,8 @@ export default function VariablePanel({ promptId, onUnauthorized }: VariablePane
 
   return (
     <Space direction="vertical" size={12} style={{ width: '100%' }}>
-      <Alert type="info" showIcon message={`这条有 ${String(variables.length)} 个变量，填好后渲染`} />
-      <Form form={form} layout="vertical" onFinish={() => void render()}>
+      <div className="pm-var-panel-hint">填好变量后点击「渲染」，留空的变量会保留占位符</div>
+      <Form form={form} layout="vertical" onFinish={() => void render()} className="pm-var-panel-form">
         {variables.map((name) => (
           <Form.Item
             key={name}
@@ -133,10 +133,11 @@ export default function VariablePanel({ promptId, onUnauthorized }: VariablePane
           </Form.Item>
         ))}
         <Flex gap={8} wrap>
-          <Button type="primary" icon={<ThunderboltOutlined />} htmlType="submit" loading={rendering} data-testid="render-submit">
+          <Button type="primary" size="small" icon={<ThunderboltOutlined />} htmlType="submit" loading={rendering} data-testid="render-submit">
             渲染
           </Button>
           <Button
+            size="small"
             onClick={() => {
               form.resetFields();
               setResult(null);

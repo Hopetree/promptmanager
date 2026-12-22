@@ -27,7 +27,7 @@ export default function FavoriteStar({ prompt, testid, onToggle }: FavoriteStarP
         aria-label={label}
         data-testid={testid}
         icon={prompt.favorite ? <StarFilled /> : <StarOutlined />}
-        style={{ color: prompt.favorite ? token.colorPrimary : token.colorTextQuaternary }}
+        style={{ color: prompt.favorite ? '#F5A524' : token.colorTextQuaternary }}
         onClick={(event) => {
           event.stopPropagation();
           onToggle(prompt);

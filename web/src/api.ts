@@ -9,9 +9,16 @@ import type {
   ExportFile,
   Folder,
   AssistantSettingsView,
+  LLMChannelInput,
+  LLMChannelView,
   LLMConfigView,
   LLMConversation,
   LLMMessage,
+  LLMModelInput,
+  LLMModelView,
+  LLMProtocol,
+  LLMTemperatureSettingsView,
+  LLMTestResult,
   MCPInventory,
   PendingLLMAction,
   ImportResult,
@@ -221,6 +228,29 @@ export const api = {
   mcpInventory: () => request<MCPInventory>('GET', '/api/mcp/inventory'),
 
   llmConfig: () => request<LLMConfigView>('GET', '/api/llm/config'),
+  llmChannels: () => request<{ items: LLMChannelView[] }>('GET', '/api/llm/channels'),
+  createLLMChannel: (input: LLMChannelInput) => request<LLMChannelView>('POST', '/api/llm/channels', input),
+  updateLLMChannel: (id: number, input: Partial<LLMChannelInput>) =>
+    request<LLMChannelView>('PUT', `/api/llm/channels/${String(id)}`, input),
+  deleteLLMChannel: (id: number) => request<void>('DELETE', `/api/llm/channels/${String(id)}`),
+  llmModels: () => request<{ items: LLMModelView[]; default_id: number | null }>('GET', '/api/llm/models'),
+  createLLMModel: (input: LLMModelInput) => request<LLMModelView>('POST', '/api/llm/models', input),
+  updateLLMModel: (id: number, input: Partial<LLMModelInput>) =>
+    request<LLMModelView>('PUT', `/api/llm/models/${String(id)}`, input),
+  deleteLLMModel: (id: number) => request<void>('DELETE', `/api/llm/models/${String(id)}`),
+  setDefaultLLMModel: (id: number) =>
+    request<LLMModelView>('POST', `/api/llm/models/${String(id)}/default`, {}),
+  testLLMModel: (id: number, override?: Partial<LLMModelInput>) =>
+    request<LLMTestResult>('POST', `/api/llm/models/${String(id)}/test`, override ?? {}),
+  testLLMChannel: (id: number, override?: { model?: string; temperature?: number }) =>
+    request<LLMTestResult>('POST', `/api/llm/channels/${String(id)}/test`, override ?? {}),
+  llmTemperatureSettings: () =>
+    request<LLMTemperatureSettingsView>('GET', '/api/llm/temperature-settings'),
+  saveLLMTemperatureSettings: (input: {
+    default_temperature?: number;
+    min_temperature?: number;
+    max_temperature?: number;
+  }) => request<LLMTemperatureSettingsView>('PUT', '/api/llm/temperature-settings', input),
   assistantSettings: () => request<AssistantSettingsView>('GET', '/api/llm/assistant-settings'),
   saveAssistantSettings: (input: {
     system_prompt?: string;
@@ -228,10 +258,16 @@ export const api = {
     conversation_retention_days?: number;
     max_messages_per_conversation?: number;
   }) => request<AssistantSettingsView>('PUT', '/api/llm/assistant-settings', input),
-  saveLLMConfig: (input: { base_url?: string; model?: string; api_key?: string; temperature?: number }) =>
+  saveLLMConfig: (input: { base_url?: string; model?: string; api_key?: string; temperature?: number; protocol?: LLMProtocol }) =>
     request<LLMConfigView>('PUT', '/api/llm/config', input),
-  testLLM: (input: { base_url?: string; model?: string; api_key?: string; temperature?: number }) =>
-    request<{ ok: boolean; message: string; model?: string; latency_ms?: number }>('POST', '/api/llm/test', input),
+  testLLM: (input: {
+    base_url?: string;
+    model?: string;
+    api_key?: string;
+    temperature?: number;
+    protocol?: LLMProtocol;
+    model_id?: number;
+  }) => request<LLMTestResult>('POST', '/api/llm/test', input),
   llmConversations: (promptId?: number) =>
     request<{ items: LLMConversation[] }>(
       'GET',

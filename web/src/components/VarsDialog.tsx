@@ -22,6 +22,8 @@ interface VarsDialogProps {
   onCancel: () => void;
   /** 点「复制结果」：由调用方走服务端 /render 并写剪贴板 */
   onConfirm: (prompt: Prompt, values: Record<string, string>) => void;
+  /** 兼容旧调用：复制弹窗不再提供导出按钮，导出使用 mode="export" 弹窗 */
+  onExportWithValues?: (prompt: Prompt, values: Record<string, string>) => void;
   /** 取消/勾选「记住变量值」⇒ 调用方 PUT 服务端字段并同步本地视图 */
   onRememberChange?: (prompt: Prompt, remember: boolean) => void;
   /** copy = 填值后复制；export = 填值后下载 .md */
@@ -118,9 +120,13 @@ export default function VarsDialog({
       title={varsDialogTitle(remember, mode)}
       styles={{ body: { paddingTop: 8, minHeight: 360, maxHeight: 'calc(100vh - 240px)', overflowY: 'auto' } }}
       footer={
-        <Flex justify="space-between" align="center" gap={8}>
+        <Flex justify="space-between" align="center" gap={8} wrap>
           <Typography.Text
-            style={{ fontSize: 12, color: missing.length === 0 ? token.colorTextTertiary : token.colorWarning }}
+            style={{
+              fontSize: 12,
+              flex: '1 1 200px',
+              color: missing.length === 0 ? token.colorTextTertiary : token.colorWarning,
+            }}
           >
             <span data-testid="pm-vars-missing">
               {missing.length === 0
@@ -132,7 +138,7 @@ export default function VarsDialog({
                   : `未填 ${String(missing.length)} 个（预览与复制结果里保留原样占位符）`}
             </span>
           </Typography.Text>
-          <Space>
+          <Space style={{ marginInlineStart: 'auto' }}>
             <Button onClick={clear} disabled={!hasAnyFilled(values)} data-testid="pm-vars-clear">
               清空
             </Button>

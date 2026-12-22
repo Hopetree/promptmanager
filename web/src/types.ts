@@ -21,6 +21,8 @@ export interface PromptListResponse {
   items: Prompt[];
   /** FR-141：只有请求 `include=folder_counts` 才存在；计数失败时是 null */
   folder_counts?: Record<string, number> | null;
+  /** 全库统计（不随搜索/筛选变化）：用于侧栏计数，避免与当前列表结果口径混淆 */
+  library_counts?: { prompts: number; favorites: number } | null;
 }
 
 /** POST/PUT 的可写字段（BRIEF §6.1） */
@@ -194,13 +196,87 @@ export interface MCPInventory {
   counts: { total: number; read: number; write: number; destructive: number };
 }
 
+export type LLMProtocol = 'openai-compatible' | 'anthropic';
+
 export interface LLMConfigView {
   configured: boolean;
+  protocol?: LLMProtocol;
   base_url: string;
   model: string;
   api_key_set: boolean;
   api_key_tail: string | null;
   temperature: number;
+}
+
+/** 渠道：保存协议 / Base URL / API Key / 启用状态；一个渠道下可以配置多个模型。 */
+export interface LLMChannelView {
+  id: number;
+  name: string;
+  protocol: LLMProtocol;
+  base_url: string;
+  api_key_set: boolean;
+  api_key_tail: string | null;
+  enabled: boolean;
+  models: LLMModelView[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LLMChannelInput {
+  name?: string;
+  protocol: LLMProtocol;
+  base_url: string;
+  api_key?: string;
+  enabled?: boolean;
+}
+
+/** 模型配置项（GET /api/llm/models）。API Key 永不回显，只返回是否已设置与尾 4 位。 */
+export interface LLMModelView {
+  id: number;
+  name: string;
+  protocol: LLMProtocol;
+  base_url: string;
+  model: string;
+  api_key_set: boolean;
+  api_key_tail: string | null;
+  temperature: number;
+  /** true 表示该模型单独设置温度；false 时跟随全局默认温度 */
+  temperature_custom: boolean;
+  is_default: boolean;
+  channel_id: number;
+  channel_name: string;
+  channel_enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LLMTemperatureSettingsView {
+  default_temperature: number;
+  min_temperature: number;
+  max_temperature: number;
+  updated_at: string;
+}
+
+export interface LLMModelInput {
+  name?: string;
+  protocol?: LLMProtocol;
+  base_url?: string;
+  model: string;
+  api_key?: string;
+  /** number = 单独设置温度；null = 跟随全局默认温度；省略 = 保持不变 */
+  temperature?: number | null;
+  temperature_custom?: boolean;
+  is_default?: boolean;
+  channel_id?: number;
+}
+
+export interface LLMTestResult {
+  ok: boolean;
+  message: string;
+  model?: string;
+  protocol?: LLMProtocol;
+  endpoint?: string;
+  latency_ms?: number;
 }
 
 export interface LLMConversation {
@@ -212,6 +288,9 @@ export interface LLMConversation {
   prompt_id?: number | null;
   prompt_title?: string | null;
   message_count?: number;
+  model_id?: number | null;
+  model_name?: string | null;
+  temperature?: number | null;
 }
 
 export interface PendingLLMAction {

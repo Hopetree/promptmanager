@@ -45,7 +45,7 @@ export default function VersionPanel({ promptId, refreshKey, onRollbackDone, onU
   const [versions, setVersions] = useState<VersionSummary[]>([]);
   const [loading, setLoading] = useState(false);
   // 默认落在「对比版本」：打编辑器和详情时最想先看到的就是 diff（表格/详情一键可达）
-  const [view, setView] = useState<VersionView>('compare');
+  const [view, setView] = useState<VersionView>('table');
   const [from, setFrom] = useState<number | null>(null);
   const [to, setTo] = useState<number | null>(null);
   const [diff, setDiff] = useState('');
@@ -237,53 +237,106 @@ export default function VersionPanel({ promptId, refreshKey, onRollbackDone, onU
   const detailVersion = versions.find((version) => version.version_no === detailNo) ?? null;
   const previous =
     detailNo === null ? null : (versions.find((version) => version.version_no === detailNo - 1)?.version_no ?? null);
+  const newestFirst = [...versions].reverse();
 
   return (
-    <Space direction="vertical" size={12} style={{ width: '100%' }}>
+    <Space direction="vertical" size={10} style={{ width: '100%' }}>
       <Flex align="center" gap={8} wrap>
         <Segmented
           size="small"
           value={view}
           onChange={(value) => setView(value as VersionView)}
           options={[
-            { value: 'table', label: '表格' },
-            { value: 'compare', label: '对比版本' },
+            { value: 'table', label: '列表' },
+            { value: 'compare', label: '对比' },
             { value: 'detail', label: '详情' },
           ]}
           data-testid="pm-version-views"
         />
-        <Typography.Text style={{ fontSize: 11.5, color: token.colorTextTertiary }}>
+        <Typography.Text style={{ fontSize: 11, color: token.colorTextTertiary }}>
           共 <span className="pm-mono">{versions.length}</span> 个版本
         </Typography.Text>
-        {/* FR-86：保留策略必须有**可见文案**（用户明确要求）。数字与 src/db/prompt-versions.ts 的
-            VERSION_KEEP_LIMIT 保持一致；前端不 import 服务端常量（Vite 不打包 src/），故这里硬编码并注明出处。 */}
-        <Typography.Text
-          type="secondary"
-          style={{ fontSize: 11.5 }}
-          data-testid="pm-version-retention-note"
-        >
-          最多保留最近 10 个版本（更早的版本会在产生新版本时自动清理）
-        </Typography.Text>
       </Flex>
+
+      {view === 'table' && (
+        <div className="pm-version-list">
+          {newestFirst.map((version, index) => (
+            <div
+              key={version.version_no}
+              className={index === 0 ? 'pm-version-row is-current' : 'pm-version-row'}
+            >
+              <span className="pm-version-no pm-mono">v{version.version_no}</span>
+              <div className="pm-version-info">
+                <span className="pm-version-note" data-testid={`pm-version-change-note-${String(version.version_no)}`}>
+                  {version.change_note === '' ? '—' : version.change_note}
+                </span>
+                <span className="pm-version-meta">
+                  {version.title === '' ? '(无标题)' : version.title} · {formatDateTime(version.created_at)}
+                </span>
+              </div>
+              <div className="pm-version-actions">
+                {index === 0 ? (
+                  <span className="pm-version-current">当前版本</span>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="pm-version-btn"
+                      data-testid={`pm-vdetail-${String(version.version_no)}`}
+                      onClick={() => {
+                        const prev = versions.find((item) => item.version_no === version.version_no - 1)?.version_no ?? null;
+                        setDetailNo(version.version_no);
+                        setFrom(prev);
+                        setTo(version.version_no);
+                        setView('detail');
+                        if (prev === null) setDiff('');
+                        else void loadDiff(prev, version.version_no);
+                      }}
+                    >
+                      详情
+                    </button>
+                    <Popconfirm
+                      title={`回滚到 v${String(version.version_no)}？`}
+                      description="会生成一个新版本；最多保留最近 10 个版本。"
+                      onConfirm={() => void rollback(version.version_no)}
+                    >
+                      <button
+                        type="button"
+                        className="pm-version-btn"
+                        data-testid={`rollback-${String(version.version_no)}`}
+                      >
+                        回滚
+                      </button>
+                    </Popconfirm>
+                  </>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {view === 'compare' && (
         <>
           <Flex gap={8} wrap align="center">
-            <Typography.Text type="secondary">对比</Typography.Text>
+            <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>对比</Typography.Text>
             <Select
-              style={{ width: 110 }}
+              size="small"
+              style={{ width: 88 }}
               value={from ?? undefined}
               options={versionOptions}
               onChange={(value: number) => setFrom(value)}
             />
             <Typography.Text type="secondary">→</Typography.Text>
             <Select
-              style={{ width: 110 }}
+              size="small"
+              style={{ width: 88 }}
               value={to ?? undefined}
               options={versionOptions}
               onChange={(value: number) => setTo(value)}
             />
             <Button
+              size="small"
               icon={<ReloadOutlined />}
               loading={diffLoading}
               disabled={from === null || to === null}
@@ -293,7 +346,7 @@ export default function VersionPanel({ promptId, refreshKey, onRollbackDone, onU
             </Button>
           </Flex>
           {from !== null && to !== null && (
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
               v{from}：{versions.find((version) => version.version_no === from)?.change_note || '—'} ｜ v{to}：
               {versions.find((version) => version.version_no === to)?.change_note || '—'}
             </Typography.Text>
@@ -305,12 +358,20 @@ export default function VersionPanel({ promptId, refreshKey, onRollbackDone, onU
       {view === 'detail' && (
         <>
           <Flex gap={8} wrap align="center">
-            <Typography.Text type="secondary">版本</Typography.Text>
+            <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>版本</Typography.Text>
             <Select
-              style={{ width: 120 }}
+              size="small"
+              style={{ width: 92 }}
               value={detailNo ?? undefined}
               options={versionOptions}
-              onChange={(value: number) => setDetailNo(value)}
+              onChange={(value: number) => {
+                setDetailNo(value);
+                const prev = versions.find((item) => item.version_no === value - 1)?.version_no ?? null;
+                setFrom(prev);
+                setTo(value);
+                if (prev === null) setDiff('');
+                else void loadDiff(prev, value);
+              }}
             />
             <Button
               size="small"
@@ -342,18 +403,18 @@ export default function VersionPanel({ promptId, refreshKey, onRollbackDone, onU
             <Empty description="选一个版本" />
           ) : (
             <>
-              <Flex vertical gap={4} style={{ fontSize: 12.5 }}>
+              <Flex vertical gap={3} style={{ fontSize: 12 }}>
                 <Typography.Text>
                   <Tag color="blue">v{detailVersion.version_no}</Tag>
                   {detailVersion.title}
                 </Typography.Text>
-                <Typography.Text className="pm-mono" style={{ color: token.colorTextTertiary }}>
+                <Typography.Text className="pm-mono" style={{ color: token.colorTextTertiary, fontSize: 10.5 }}>
                   创建于 {formatDateTime(detailVersion.created_at)}
                 </Typography.Text>
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
                   {previous === null
                     ? '这是首版，没有更早的版本可比。'
-                    : `下面是与上一版 v${String(previous)} 的差异（本产品没有"整版快照"接口，详情 = 变更内容 + 元信息）。`}
+                    : `下面是与上一版 v${String(previous)} 的差异。`}
                 </Typography.Text>
               </Flex>
 
@@ -375,31 +436,6 @@ export default function VersionPanel({ promptId, refreshKey, onRollbackDone, onU
               <DiffView diff={previous === null ? '' : diff} />
             </>
           )}
-        </>
-      )}
-
-      {view === 'table' && (
-        <>
-          <Alert
-            type="info"
-            showIcon
-            message="每次保存自动留档；回滚会生成新版本。最多保留最近 10 个版本，更早的会自动清理。"
-          />
-          <Table<VersionSummary>
-            rowKey="version_no"
-            size="small"
-            columns={columns}
-            /**
-             * FR-102 / AC-104 ①：版本列表**最新在上**。
-             * 接口（`GET /api/prompts/:id/versions`）按 `version_no` **升序**返回（最老的在前），
-             * 直接渲染会把新版本压在最下面 —— 用户"改完返回详情看不到新版本"的观感正来自这里。
-             * 只翻转**表格的显示顺序**：`versions` 本身保持升序，供「对比版本」（旧→新 diff 方向）与
-             * 「详情」默认选中最新版（`items[last]`）继续使用，避免改动既有语义。
-             */
-            dataSource={[...versions].reverse()}
-            pagination={false}
-            scroll={{ x: 'max-content' }}
-          />
         </>
       )}
     </Space>

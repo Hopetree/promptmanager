@@ -50,6 +50,11 @@ interface Row {
   visible: boolean;
 }
 
+const FOLDER_ACCENTS = ['#5B5BD6', '#FF7A59', '#1FC8A0', '#F5A524', '#8B5CF6', '#2B7FD4', '#E0559A'];
+function folderAccent(id: number): string {
+  return FOLDER_ACCENTS[(Math.max(1, id) - 1) % FOLDER_ACCENTS.length] ?? '#5B5BD6';
+}
+
 /**
  * 文件夹筛选 + 就地管理（FR-49 / D-24）：
  * - 标题行常驻 `+`（`folder-create`）= 新建**顶级**文件夹；
@@ -261,6 +266,17 @@ export default function FolderPanel({
         >
         <SortableContext items={siblingIdsOf(draggingId)} strategy={verticalListSortingStrategy}>
         <Flex vertical gap={2}>
+          <div
+            data-testid="pm-folder-row-all"
+            className={selected === null ? 'pm-folder-row pm-folder-all pm-folder-row-active' : 'pm-folder-row pm-folder-all'}
+            onClick={() => onSelect(null)}
+          >
+            <span className="pm-folder-dot" style={{ background: 'var(--pm-primary)' }} />
+            <Typography.Text ellipsis style={{ minWidth: 0, flex: '1 1 auto', fontSize: 12.5, fontWeight: 600 }}>
+              全部提示词
+            </Typography.Text>
+            <span style={{ width: 24, flex: '0 0 auto' }} />
+          </div>
           {rows.map(({ folder, depth, hasChildren, visible }) => {
             const active = selected === folder.id;
             const isOpen = hasChildren && !collapsed.has(folder.id);
@@ -285,39 +301,14 @@ export default function FolderPanel({
                 style={{
                   ...context.style,
                   display: visible ? 'flex' : 'none',
-                  marginLeft: depth * 16,
+                  ['--pm-folder-indent' as string]: `${String(depth * 17)}px`,
                   minWidth: 0,
                 }}
                 onClick={() => onSelect(active ? null : folder.id)}
                 onMouseEnter={() => setHovered(folder.id)}
                 onMouseLeave={() => setHovered(null)}
               >
-                {hasChildren ? (
-                  <Button
-                    type="text"
-                    size="small"
-                    className="pm-folder-caret"
-                    icon={isOpen ? <DownOutlined /> : <RightOutlined />}
-                    aria-label={isOpen ? '收起' : '展开'}
-                    data-testid={`pm-folder-toggle-${String(folder.id)}`}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      setCollapsed((prev) => {
-                        const next = new Set(prev);
-                        if (next.has(folder.id)) next.delete(folder.id);
-                        else next.add(folder.id);
-                        return next;
-                      });
-                    }}
-                  />
-                ) : (
-                  <span style={{ width: 22, flex: '0 0 auto' }} />
-                )}
-                {isOpen ? (
-                  <FolderOpenOutlined style={{ color: token.colorPrimary, fontSize: 13, flex: '0 0 auto' }} />
-                ) : (
-                  <FolderOutlined style={{ color: token.colorTextTertiary, fontSize: 13, flex: '0 0 auto' }} />
-                )}
+                <span className="pm-folder-dot" style={{ background: folderAccent(folder.id) }} />
                 <Typography.Text
                   ellipsis
                   title={folder.name}
@@ -376,6 +367,25 @@ export default function FolderPanel({
                       />
                     </Popconfirm>
                   </span>
+                )}
+                {hasChildren && (
+                  <Button
+                    type="text"
+                    size="small"
+                    className="pm-folder-caret"
+                    icon={isOpen ? <DownOutlined /> : <RightOutlined />}
+                    aria-label={isOpen ? '收起' : '展开'}
+                    data-testid={`pm-folder-toggle-${String(folder.id)}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setCollapsed((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(folder.id)) next.delete(folder.id);
+                        else next.add(folder.id);
+                        return next;
+                      });
+                    }}
+                  />
                 )}
                 <Typography.Text
                   className="pm-folder-count"

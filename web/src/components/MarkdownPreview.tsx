@@ -84,7 +84,7 @@ export default function MarkdownPreview({ fields }: MarkdownPreviewProps) {
       {error !== null && <Alert type="error" showIcon message={error} />}
 
       {active === undefined || text === '' ? (
-        <EmptyState title="这个字段还是空的" hint="写点 Markdown，右侧会实时渲染" />
+        <EmptyState title="这个字段还是空的" hint="写点 Markdown，这里会实时渲染" />
       ) : (
         <Spin spinning={loading}>
           <div

@@ -3,12 +3,10 @@ import {
   LogoutOutlined,
   MenuOutlined,
   MoonOutlined,
-  PlusOutlined,
-  RobotOutlined,
   SettingOutlined,
   SunOutlined,
 } from '@ant-design/icons';
-import { Button, Flex, Layout, Space, Typography, theme } from 'antd';
+import { Button, Flex, Layout, Typography } from 'antd';
 import { themeToggleTitle, type ThemeMode } from '../theme-mode';
 
 interface AppHeaderProps {
@@ -17,18 +15,18 @@ interface AppHeaderProps {
   isMobile: boolean;
   showFilters: boolean;
   onOpenFilters: () => void;
-  onCreate: () => void;
-  /** 打开独立管理后台（模型配置 / MCP 接入 / 令牌 / 统计 / 数据与同步 / AI 对话） */
+  /** 打开独立管理后台（模型配置 / MCP 接入 / 令牌 / 数据与同步 / AI 对话） */
   onOpenAdmin: () => void;
   /** 打开 AI 助手对话抽屉 */
   onOpenAI: () => void;
   onLogout: () => void;
   onGoHome: () => void;
+  username?: string;
 }
 
 /**
- * 顶栏：品牌 · 筛选（窄屏/移动端）· 新建 · AI 助手 · 管理 · 主题 · 登出。
- * 管理类内容全部迁入独立的管理后台（左侧菜单），主工作区只保留使用相关操作。
+ * 顶栏（Lumen）：悬浮玻璃胶囊 —— 品牌 + Studio 标签 + 主导航胶囊 + 右侧快捷动作。
+ * 管理类内容全部迁入独立的管理后台，主工作区只保留使用相关操作。
  */
 export default function AppHeader({
   themeMode,
@@ -36,31 +34,39 @@ export default function AppHeader({
   isMobile,
   showFilters,
   onOpenFilters,
-  onCreate,
   onOpenAdmin,
   onOpenAI,
   onLogout,
   onGoHome,
+  username,
 }: AppHeaderProps) {
-  const { token } = theme.useToken();
   const themeIcon =
     themeMode === 'light' ? <SunOutlined /> : themeMode === 'dark' ? <MoonOutlined /> : <DesktopOutlined />;
+  const initial = (username?.trim()?.[0] ?? 'H').toUpperCase();
 
   return (
     <Layout.Header
       data-testid="pm-topnav"
       className="pm-shell-header"
       style={{
-        background: token.colorBgContainer,
-        borderBottom: `1px solid ${token.colorBorderSecondary}`,
-        display: 'flex',
-        alignItems: 'center',
-        paddingInline: isMobile ? 8 : 16,
+        height: 56,
+        lineHeight: 1.4,
+        paddingInline: isMobile ? 10 : 16,
+        background: 'transparent',
+        borderBottom: 'none',
       }}
     >
-      <Flex align="center" justify="space-between" gap={12} style={{ width: '100%', lineHeight: 1.4 }}>
-        <Flex align="center" gap={10} style={{ minWidth: 0 }}>
-          {showFilters && <Button type="text" icon={<MenuOutlined />} onClick={onOpenFilters} aria-label="筛选" />}
+      <Flex align="center" justify="space-between" gap={12} className="pm-topbar-inner">
+        <Flex align="center" gap={6} style={{ minWidth: 0 }}>
+          {showFilters && (
+            <Button
+              type="text"
+              className="pm-nav-icon-btn"
+              icon={<MenuOutlined />}
+              onClick={onOpenFilters}
+              aria-label="筛选"
+            />
+          )}
           <span
             className="pm-brand"
             role="button"
@@ -76,52 +82,45 @@ export default function AppHeader({
           >
             <img
               src="/promptmanager-icon.svg"
-              width={26}
-              height={26}
+              width={28}
+              height={28}
               alt=""
               className="pm-brand-mark"
               data-testid="pm-brand-mark"
             />
             {!isMobile && (
-              <Typography.Text
-                strong
-                style={{ fontSize: 16, letterSpacing: '-0.01em', whiteSpace: 'nowrap' }}
-                data-testid="pm-brand-text"
-              >
+              <Typography.Text strong className="pm-brand-text" data-testid="pm-brand-text">
                 PromptM
               </Typography.Text>
             )}
           </span>
         </Flex>
 
-        <Space size={4} align="center">
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={onCreate}
-            data-testid="header-new"
-            aria-label="新建"
-          >
-            {isMobile ? null : '新建'}
-          </Button>
-          <Button
-            type="text"
-            icon={<RobotOutlined />}
-            onClick={onOpenAI}
+        <Flex align="center" gap={5}>
+          {/* Lumen 顶栏右侧快捷菜单：AI 助手胶囊 + 管理 + 主题 + 头像 + 登出 */}
+          <button
+            type="button"
+            className="pm-tb-pill is-ai"
             data-testid="header-ai"
+            onClick={onOpenAI}
             aria-label="AI 助手"
           >
-            {isMobile ? null : 'AI 助手'}
-          </Button>
-          <Button
-            type="text"
-            icon={<SettingOutlined />}
-            onClick={onOpenAdmin}
+            <svg className="pm-tb-spark" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z" />
+              <path d="m19 15 .9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z" />
+            </svg>
+            {!isMobile && <span>AI 助手</span>}
+          </button>
+          <button
+            type="button"
+            className="pm-tb-pill"
             data-testid="header-admin"
-            aria-label="管理"
+            onClick={onOpenAdmin}
+            aria-label="管理后台"
           >
-            {isMobile ? null : '管理'}
-          </Button>
+            <SettingOutlined />
+            {!isMobile && <span>管理</span>}
+          </button>
           <Button
             type="text"
             icon={themeIcon}
@@ -129,11 +128,21 @@ export default function AppHeader({
             data-testid="pm-theme-toggle"
             title={themeToggleTitle(themeMode)}
             aria-label={themeToggleTitle(themeMode)}
+            className="pm-nav-icon-btn"
           />
-          <Button type="text" icon={<LogoutOutlined />} onClick={onLogout} data-testid="header-logout" aria-label="登出">
-            {isMobile ? null : '登出'}
-          </Button>
-        </Space>
+          <span className="pm-avatar" title={username ?? '当前用户'} aria-label="当前用户">
+            {initial}
+          </span>
+          <Button
+            type="text"
+            icon={<LogoutOutlined />}
+            onClick={onLogout}
+            data-testid="header-logout"
+            aria-label="登出"
+            title="登出"
+            className="pm-nav-icon-btn"
+          />
+        </Flex>
       </Flex>
     </Layout.Header>
   );

@@ -98,6 +98,33 @@ func (a *App) setupHTTP() error {
 
 	mux.HandleFunc("GET /api/llm/config", a.wrap(a.handleGetLLMConfig))
 	mux.HandleFunc("PUT /api/llm/config", a.wrap(a.handlePutLLMConfig))
+	mux.HandleFunc("GET /api/llm/channels", a.wrap(a.handleListLLMChannels))
+	mux.HandleFunc("POST /api/llm/channels", a.wrap(a.handleCreateLLMChannel))
+	mux.HandleFunc("PUT /api/llm/channels/{id}", a.wrap(a.handleUpdateLLMChannel))
+	mux.HandleFunc("DELETE /api/llm/channels/{id}", a.wrap(a.handleDeleteLLMChannel))
+	mux.HandleFunc("POST /api/llm/channels/{id}/test", a.wrap(a.handleTestLLMChannel))
+	mux.HandleFunc("GET /api/llm/models", a.wrap(a.handleListLLMModels))
+	mux.HandleFunc("POST /api/llm/models", a.wrap(a.handleCreateLLMModel))
+	mux.HandleFunc("PUT /api/llm/models/{id}", a.wrap(a.handleUpdateLLMModel))
+	mux.HandleFunc("DELETE /api/llm/models/{id}", a.wrap(a.handleDeleteLLMModel))
+	mux.HandleFunc("POST /api/llm/models/{id}/default", a.wrap(a.handleDefaultLLMModel))
+	mux.HandleFunc("POST /api/llm/models/{id}/test", a.wrap(a.handleTestLLMModel))
+	mux.HandleFunc("GET /api/llm/temperature-settings", a.wrap(func(w http.ResponseWriter, r *http.Request) error {
+		writeJSON(w, a.llmTemperatureSettingsView())
+		return nil
+	}))
+	mux.HandleFunc("PUT /api/llm/temperature-settings", a.wrap(func(w http.ResponseWriter, r *http.Request) error {
+		body, err := decodeMapAny(r, 1024*1024)
+		if err != nil {
+			return err
+		}
+		view, err := a.saveLLMTemperatureSettings(body)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, view)
+		return nil
+	}))
 	mux.HandleFunc("GET /api/llm/assistant-settings", a.wrap(func(w http.ResponseWriter, r *http.Request) error {
 		writeJSON(w, a.assistantSettingsView())
 		return nil
@@ -530,6 +557,15 @@ func (a *App) handleListPrompts(w http.ResponseWriter, r *http.Request) error {
 			}
 			resp["folder_counts"] = converted
 		}
+		// 侧栏需要「全库」口径的统计（不随搜索/筛选变化），与当前列表结果 total 区分开。
+		var libraryTotal, libraryFavorites int
+		if err := a.db.QueryRow(`SELECT COUNT(*) FROM prompts`).Scan(&libraryTotal); err != nil {
+			return err
+		}
+		if err := a.db.QueryRow(`SELECT COUNT(*) FROM prompts WHERE favorite = 1`).Scan(&libraryFavorites); err != nil {
+			return err
+		}
+		resp["library_counts"] = map[string]int{"prompts": libraryTotal, "favorites": libraryFavorites}
 		writeJSON(w, resp)
 		return nil
 	}
@@ -1236,6 +1272,172 @@ func (a *App) handleTestLLM(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	res, err := a.testLLM(body)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, res)
+	return nil
+}
+
+func parseLLMModelPathID(r *http.Request) (int64, error) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		return 0, invalidBody(map[string]any{"path": "id", "message": "模型配置 id 必须为正整数"})
+	}
+	return id, nil
+}
+
+func (a *App) handleListLLMChannels(w http.ResponseWriter, r *http.Request) error {
+	items, err := a.listLLMChannels()
+	if err != nil {
+		return err
+	}
+	writeJSON(w, map[string]any{"items": items})
+	return nil
+}
+
+func (a *App) handleCreateLLMChannel(w http.ResponseWriter, r *http.Request) error {
+	body, err := decodeMapAny(r, 1024*1024)
+	if err != nil {
+		return err
+	}
+	view, err := a.saveLLMChannel(body, nil)
+	if err != nil {
+		return err
+	}
+	writeJSONStatus(w, http.StatusCreated, view)
+	return nil
+}
+
+func (a *App) handleUpdateLLMChannel(w http.ResponseWriter, r *http.Request) error {
+	id, err := parseLLMModelPathID(r)
+	if err != nil {
+		return err
+	}
+	body, err := decodeMapAny(r, 1024*1024)
+	if err != nil {
+		return err
+	}
+	view, err := a.saveLLMChannel(body, &id)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, view)
+	return nil
+}
+
+func (a *App) handleDeleteLLMChannel(w http.ResponseWriter, r *http.Request) error {
+	id, err := parseLLMModelPathID(r)
+	if err != nil {
+		return err
+	}
+	if err := a.deleteLLMChannel(id); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (a *App) handleTestLLMChannel(w http.ResponseWriter, r *http.Request) error {
+	id, err := parseLLMModelPathID(r)
+	if err != nil {
+		return err
+	}
+	body, err := decodeMapAny(r, 1024*1024)
+	if err != nil {
+		return err
+	}
+	body["channel_id"] = float64(id)
+	res, err := a.testLLM(body)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, res)
+	return nil
+}
+
+func (a *App) handleListLLMModels(w http.ResponseWriter, r *http.Request) error {
+	items, err := a.listLLMModels()
+	if err != nil {
+		return err
+	}
+	defaultID := any(nil)
+	for _, item := range items {
+		if item.IsDefault {
+			defaultID = item.ID
+			break
+		}
+	}
+	writeJSON(w, map[string]any{"items": items, "default_id": defaultID})
+	return nil
+}
+
+func (a *App) handleCreateLLMModel(w http.ResponseWriter, r *http.Request) error {
+	body, err := decodeMapAny(r, 1024*1024)
+	if err != nil {
+		return err
+	}
+	view, err := a.saveLLMModel(body, nil)
+	if err != nil {
+		return err
+	}
+	writeJSONStatus(w, http.StatusCreated, view)
+	return nil
+}
+
+func (a *App) handleUpdateLLMModel(w http.ResponseWriter, r *http.Request) error {
+	id, err := parseLLMModelPathID(r)
+	if err != nil {
+		return err
+	}
+	body, err := decodeMapAny(r, 1024*1024)
+	if err != nil {
+		return err
+	}
+	view, err := a.saveLLMModel(body, &id)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, view)
+	return nil
+}
+
+func (a *App) handleDeleteLLMModel(w http.ResponseWriter, r *http.Request) error {
+	id, err := parseLLMModelPathID(r)
+	if err != nil {
+		return err
+	}
+	if err := a.deleteLLMModel(id); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (a *App) handleDefaultLLMModel(w http.ResponseWriter, r *http.Request) error {
+	id, err := parseLLMModelPathID(r)
+	if err != nil {
+		return err
+	}
+	view, err := a.setDefaultLLMModel(id)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, view)
+	return nil
+}
+
+func (a *App) handleTestLLMModel(w http.ResponseWriter, r *http.Request) error {
+	id, err := parseLLMModelPathID(r)
+	if err != nil {
+		return err
+	}
+	body, err := decodeMapAny(r, 1024*1024)
+	if err != nil {
+		return err
+	}
+	body["model_id"] = float64(id)
 	res, err := a.testLLM(body)
 	if err != nil {
 		return err

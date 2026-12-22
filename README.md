@@ -3,7 +3,7 @@
 **轻量、自托管、数据自持的 Prompt 管理器。** Go 单二进制 + SQLite + React/antd 前端，一个进程、一个端口、一个数据库文件；内置完整 MCP 工具面与基于大模型的对话式管理。
 
 - **部署零依赖**：Docker 最终镜像为 distroless 静态镜像，容器里只有一个 Go 进程（无 Node、无 shell）。
-- **数据兼容**：沿用 SQLite（WAL、FTS5 trigram），启动时自动执行内嵌迁移到 v19 并校验已应用迁移的 checksum；原 1.x 的 `pm.db`、账号口令、API Token、同步配置、提示词/版本/变量记忆设置/自定义排序可直接继续使用。数据库与 WAL/SHM 文件权限自动收紧为 0600。
+- **数据兼容**：沿用 SQLite（WAL、FTS5 trigram），启动时自动执行内嵌迁移到 v20 并校验已应用迁移的 checksum；原 1.x 的 `pm.db`、账号口令、API Token、同步配置、提示词/版本/变量记忆设置/自定义排序可直接继续使用。数据库与 WAL/SHM 文件权限自动收紧为 0600。
 - **前端**：React 19 + antd 6 + Vite，构建产物内嵌进 Go 二进制。
 - **字段语义**：`user_prompt` 是唯一复制给 Agent 执行的完整自包含内容，也是变量提取/渲染的唯一来源；优化要求只以定向对话中用户当次说的内容为准。旧版 `system_prompt` 已彻底弃用（仅保留数据库旧列兼容，不展示、不进 API/工具、不参与复制/渲染）。
 - **不记录使用统计**：没有取用次数/通道统计/最近使用时间；查看、渲染、复制、MCP 调用均不写统计记录。
@@ -16,16 +16,16 @@
 ```bash
 docker compose up -d --build
 # 或者直接：
-docker build -t promptmanager:2.2.6 .
+docker build -t promptmanager:2.3.0 .
 sudo mkdir -p /var/log/promptmanager/app && sudo chown -R 65532:65532 /var/log/promptmanager/app
 docker run -d --name promptmanager -p 8767:8767 \
   -v "$PWD/data:/data" -v /var/log/promptmanager/app:/var/log/promptmanager \
-  -e LOG_FILE=/var/log/promptmanager/promptmanager.log promptmanager:2.2.6
+  -e LOG_FILE=/var/log/promptmanager/promptmanager.log promptmanager:2.3.0
 
 # 首次设置管理员口令（从 stdin 读取，不进入环境变量、不进镜像）
 printf '%s\n' '你的强口令' | docker exec -i promptmanager /app/promptmanager user set-password --username admin
 
-curl -s http://127.0.0.1:8767/healthz   # {"status":"ok","version":"2.2.6"}
+curl -s http://127.0.0.1:8767/healthz   # {"status":"ok","version":"2.3.0"}
 ```
 
 > 容器内以 nonroot（uid 65532）运行；使用宿主目录挂载时请确保目录属主可写：`sudo chown -R 65532:65532 ./data`。日志同时输出到 stderr 与 `LOG_FILE`（按 10MB 轮转保留 5 个文件），生产环境将 `/var/log/promptmanager/app` 挂载到宿主机即可避免容器重建后日志丢失。
@@ -67,7 +67,7 @@ DATA_DIR=./data PORT=8767 ./dist/promptmanager serve
 | 管理概览 | 提示词 / 文件夹 / 标签 / 令牌 / MCP 工具 / 模型状态与快捷入口 |
 | AI 助手 | 对话式管理提示词、文件夹、标签、版本；工具调用过程默认折叠；破坏性操作确认/拒绝 |
 | AI 会话管理 | 全局查看会话（标题 / 关联提示词 / 消息数 / 时间），按最后更新时间用日期范围选择器筛选（内置今天 / 近 7 天 / 近 30 天 / 近 90 天快捷预设）；单个/批量删除、清理空会话与过期会话；配置自动保留天数与单会话最大消息数 |
-| 模型配置 | Base URL、API Key、模型名、Temperature、测试连接；编辑 AI 助手全局系统提示词与提示词定向对话附加规则（支持 `{{prompt_id}}` / `{{prompt_title}}`，可恢复默认） |
+| 模型配置 | 渠道 + 模型管理（渠道保存协议 OpenAI 兼容 / Anthropic Messages、Base URL、API Key、启用/停用；渠道下配置多个模型并设为默认、测试连接）；编辑 AI 助手全局系统提示词与提示词定向对话附加规则（支持 `{{prompt_id}}` / `{{prompt_title}}`，可恢复默认） |
 | MCP 接入 | 端点、认证方式、HTTP / stdio 客户端配置、完整工具清单与参数 schema |
 | API 令牌 | 创建只读/读写令牌、复制明文、切换权限、撤销、永久删除 |
 | 数据与同步 | 导入/导出全量 JSON；手动推/拉到 GitHub 私有仓库 |
@@ -86,7 +86,12 @@ DATA_DIR=./data PORT=8767 ./dist/promptmanager serve
 
 ### 对话式管理
 
-- 在「模型配置」保存任意 OpenAI 兼容服务（`/chat/completions`，支持流式与 Function Calling）。
+- 在「模型配置」中按**渠道 + 模型**管理：
+  - **渠道**保存接口协议、Base URL、API Key 与启用状态，可随时停用/启用；
+  - **OpenAI 兼容（Chat Completions）**：`/chat/completions`，支持流式与 Function Calling，适用于 OpenAI / DeepSeek / 通义千问 / Moonshot / 智谱 / Ollama / OpenRouter 等；
+  - **Anthropic Messages**：`/v1/messages`，支持流式与工具调用，适用于 Claude 官方 API 及兼容服务；
+  - 每个渠道下可配置多个模型，每个模型可设置名称、模型 ID，并选择跟随全局默认温度或单独设置温度（受全局温度范围约束），可设为默认；页面顶部可统一配置默认温度与允许的温度范围；AI 助手对话框输入框下方仅列出已启用渠道及其模型，并可在对话中随时调整温度（受全局范围约束）；
+  - 停用渠道后，其下模型不会出现在对话框的模型选择中。
 - 在提示词详情、卡片、表格行或编辑器中点击「AI 修改」，直接进入绑定该提示词的对话；对话按提示词隔离，可创建多个会话并切换。
 - 工具调用步骤默认折叠，点击卡片查看调用参数与执行结果；长参数/长文本自动换行且卡片内部滚动；破坏性操作（删除、回滚等）刷新后仍保留确认卡片；多个待确认操作全部处理完才继续模型回合；AI 修改后主工作区自动刷新。
 - API Key 使用 AES-256-GCM 加密存储（与 API Token / GitHub Token 共用 `<DATA_DIR>/token-enc.key`），接口只返回“已设置 + 尾 4 位”。

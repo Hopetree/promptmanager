@@ -34,6 +34,8 @@ export interface PromptCopier {
   exportSource: (prompt: Prompt) => void;
   /** 填值弹窗确认：按当前意图复制渲染结果或导出渲染后的 .md */
   confirmVars: (prompt: Prompt, values: Record<string, string>) => Promise<void>;
+  /** 填值弹窗内直接导出渲染后的 .md（不受当前意图影响） */
+  exportVars: (prompt: Prompt, values: Record<string, string>) => Promise<void>;
   varsPrompt: Prompt | null;
   varsIntent: PromptVarsAction | null;
   closeVars: () => void;
@@ -136,14 +138,13 @@ export function usePromptCopy(onUnauthorized: () => void): PromptCopier {
     [downloadPrompt],
   );
 
-  const confirmVars = useCallback(
-    async (prompt: Prompt, values: Record<string, string>): Promise<void> => {
+  const runVars = useCallback(
+    async (prompt: Prompt, values: Record<string, string>, action: PromptVarsAction): Promise<void> => {
       if (prompt.id < 1) {
         message.warning('提示词尚未保存，无法执行操作');
         setVarsTarget(null);
         return;
       }
-      const action = varsTarget?.action ?? 'copy';
       setBusyId(prompt.id);
       try {
         const rendered = await api.render(prompt.id, values);
@@ -159,7 +160,21 @@ export function usePromptCopy(onUnauthorized: () => void): PromptCopier {
         setBusyId(null);
       }
     },
-    [copyText, downloadPrompt, handleError, message, varsTarget],
+    [copyText, downloadPrompt, handleError, message],
+  );
+
+  const confirmVars = useCallback(
+    async (prompt: Prompt, values: Record<string, string>): Promise<void> => {
+      await runVars(prompt, values, varsTarget?.action ?? 'copy');
+    },
+    [runVars, varsTarget],
+  );
+
+  const exportVars = useCallback(
+    async (prompt: Prompt, values: Record<string, string>): Promise<void> => {
+      await runVars(prompt, values, 'export');
+    },
+    [runVars],
   );
 
   return {
@@ -169,6 +184,7 @@ export function usePromptCopy(onUnauthorized: () => void): PromptCopier {
     exportPrompt,
     exportSource,
     confirmVars,
+    exportVars,
     varsPrompt: varsTarget?.prompt ?? null,
     varsIntent: varsTarget?.action ?? null,
     closeVars: () => setVarsTarget(null),

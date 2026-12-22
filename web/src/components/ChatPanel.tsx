@@ -8,7 +8,7 @@ import {
   RobotOutlined,
   SendOutlined,
   SettingOutlined,
-  ToolOutlined,
+  SlidersOutlined,
 } from '@ant-design/icons';
 import {
   Alert,
@@ -18,15 +18,24 @@ import {
   Flex,
   Input,
   Popconfirm,
+  Popover,
   Select,
+  Slider,
   Space,
   Tag,
+  Tooltip,
   Typography,
 } from 'antd';
 import type { CSSProperties } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, describeError, streamSSE } from '../api';
-import type { LLMConversation, LLMMessage, PendingLLMAction } from '../types';
+import type {
+  LLMConversation,
+  LLMMessage,
+  LLMModelView,
+  LLMTemperatureSettingsView,
+  PendingLLMAction,
+} from '../types';
 
 interface ChatItem {
   key: string;
@@ -54,6 +63,8 @@ interface ChatPanelProps {
   promptTitle?: string;
   /** 聊天区域高度（例如 'calc(100vh - 220px)'） */
   height?: number | string;
+  /** 抽屉模式下传入关闭回调，在聊天头部渲染关闭按钮 */
+  onClose?: () => void;
 }
 
 const CODE_BLOCK_STYLE: CSSProperties = {
@@ -82,6 +93,29 @@ const READ_ONLY_TOOLS = new Set([
   'folder_list',
   'tag_list',
 ]);
+
+const TOOL_TITLES: Record<string, string> = {
+  prompt_search: '搜索提示词',
+  prompt_get: '读取提示词',
+  prompt_render: '渲染提示词',
+  prompt_versions: '查看版本历史',
+  prompt_version_diff: '对比版本差异',
+  prompt_version_rollback: '回滚版本',
+  prompt_create: '新建提示词',
+  prompt_update: '更新提示词',
+  prompt_delete: '删除提示词',
+  prompt_bulk: '批量操作提示词',
+  prompt_reorder: '重排提示词',
+  folder_list: '列出文件夹',
+  folder_create: '新建文件夹',
+  folder_update: '更新文件夹',
+  folder_delete: '删除文件夹',
+  folder_reorder: '重排文件夹',
+  tag_list: '列出标签',
+  tag_create: '新建标签',
+  tag_rename: '重命名标签',
+  tag_delete: '删除标签',
+};
 
 function pretty(value: unknown): string {
   try {
@@ -167,6 +201,7 @@ export default function ChatPanel({
   promptId,
   promptTitle,
   height,
+  onClose,
 }: ChatPanelProps) {
   const { message } = AntdApp.useApp();
   const keyRef = useRef(0);
@@ -181,6 +216,16 @@ export default function ChatPanel({
   const [streaming, setStreaming] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [configOk, setConfigOk] = useState<boolean | null>(null);
+  const [models, setModels] = useState<LLMModelView[]>([]);
+  const [defaultModelId, setDefaultModelId] = useState<number | null>(null);
+  const [selectedModelId, setSelectedModelId] = useState<number | null>(null);
+  const [temperature, setTemperature] = useState(0.2);
+  const [tempSettings, setTempSettings] = useState<LLMTemperatureSettingsView>({
+    default_temperature: 0.2,
+    min_temperature: 0,
+    max_temperature: 2,
+    updated_at: '',
+  });
   const [error, setError] = useState<string | null>(null);
   const [expandedTools, setExpandedTools] = useState<Set<string>>(new Set());
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -241,8 +286,22 @@ export default function ChatPanel({
   useEffect(() => {
     void (async () => {
       try {
-        const config = await api.llmConfig();
-        setConfigOk(config.configured);
+        const [result, tempView] = await Promise.all([api.llmModels(), api.llmTemperatureSettings()]);
+        setTempSettings(tempView);
+        const clampTemp = (v: number): number =>
+          Math.min(tempView.max_temperature, Math.max(tempView.min_temperature, v));
+        setTemperature((prev) => clampTemp(prev));
+        const enabledModels = result.items.filter((item) => item.channel_enabled);
+        setModels(enabledModels);
+        const fallback = enabledModels.find((item) => item.id === result.default_id)?.id
+          ?? enabledModels.find((item) => item.is_default)?.id
+          ?? enabledModels[0]?.id
+          ?? null;
+        setDefaultModelId(fallback);
+        setSelectedModelId((prev) => (prev !== null && enabledModels.some((m) => m.id === prev) ? prev : fallback));
+        const fallbackModel = enabledModels.find((item) => item.id === fallback);
+        if (fallbackModel !== undefined) setTemperature(clampTemp(fallbackModel.temperature));
+        setConfigOk(enabledModels.length > 0);
       } catch (caught) {
         if (caught instanceof ApiError && caught.status === 401) onUnauthorized();
         setConfigOk(false);
@@ -264,6 +323,16 @@ export default function ChatPanel({
         setConversations(result.items);
         const latest = result.items[0];
         if (promptId !== undefined && latest !== undefined) {
+          // 仅「绑定提示词的对话」会自动打开最新会话；通用对话默认停留在新对话状态，
+          // 因此不能把上一条会话的模型/温度带进新对话（应使用当前配置的默认模型）。
+          if (latest.model_id != null) {
+            setSelectedModelId(latest.model_id);
+            if (typeof latest.temperature === 'number') {
+              setTemperature((prev) =>
+                Math.min(tempSettings.max_temperature, Math.max(tempSettings.min_temperature, latest.temperature as number)),
+              );
+            }
+          }
           await loadConversation(latest.id);
         }
       } catch (caught) {
@@ -285,6 +354,16 @@ export default function ChatPanel({
     setItems([]);
     setExpandedTools(new Set());
     setError(null);
+    // 新对话始终回到当前配置的默认模型（而非沿用上一条会话/上一次手动选择的模型）
+    const targetId =
+      defaultModelId ?? models.find((model) => model.is_default)?.id ?? models[0]?.id ?? null;
+    setSelectedModelId(targetId);
+    const targetModel = models.find((model) => model.id === targetId);
+    if (targetModel !== undefined) {
+      setTemperature(
+        Math.min(tempSettings.max_temperature, Math.max(tempSettings.min_temperature, targetModel.temperature)),
+      );
+    }
   };
 
   const applyEvent = useCallback(
@@ -292,6 +371,7 @@ export default function ChatPanel({
       const body = asRecord(data);
       if (event === 'meta' && typeof body['conversation_id'] === 'string') {
         setCurrentId(body['conversation_id']);
+        if (typeof body['model_id'] === 'number') setSelectedModelId(body['model_id']);
       } else if (event === 'delta' && typeof body['text'] === 'string') {
         const text = body['text'];
         const key = nextKey();
@@ -412,6 +492,8 @@ export default function ChatPanel({
         '/api/llm/chat',
         {
           ...(currentId === null ? { ...(promptId === undefined ? {} : { prompt_id: promptId }) } : { conversation_id: currentId }),
+          ...(selectedModelId === null ? {} : { model_id: selectedModelId }),
+          temperature,
           message: text,
         },
         applyEvent,
@@ -466,206 +548,253 @@ export default function ChatPanel({
       : ['优化这条提示词的表达，使它更清晰', '把角色、规则和输出格式补全到用户提示词', '精简用户提示词但保留关键要求', '给这条提示词添加合适的标签'];
 
   const fillHeight = height === undefined;
+  const currentModel =
+    models.find((model) => model.id === selectedModelId) ??
+    models.find((model) => model.id === defaultModelId) ??
+    models.find((model) => model.is_default) ??
+    models[0] ??
+    null;
+  const toolCount = items.filter((item) => item.kind === 'tool').length;
+  const connectionText =
+    configOk === false
+      ? '未配置可用模型'
+      : configOk === null
+        ? '正在检查连接…'
+        : `${currentModel?.model ?? currentModel?.name ?? '模型'} · 已连接`;
+  const groupedModelOptions = (() => {
+    const groups = new Map<number, { label: string; options: Array<{ value: number; label: string }> }>();
+    for (const model of models) {
+      const key = model.channel_id;
+      if (!groups.has(key)) {
+        groups.set(key, { label: model.channel_name || '默认渠道', options: [] });
+      }
+      groups.get(key)?.options.push({
+        value: model.id,
+        label: `${model.name}${model.is_default ? ' · 默认' : ''}`,
+      });
+    }
+    return [...groups.values()];
+  })();
+  const selectModel = (value: number): void => {
+    setSelectedModelId(value);
+    const next = models.find((model) => model.id === value);
+    if (next !== undefined) {
+      setTemperature(
+        Math.min(tempSettings.max_temperature, Math.max(tempSettings.min_temperature, next.temperature)),
+      );
+    }
+  };
 
   return (
     <Flex
       vertical
-      gap={8}
+      className="pm-chat-root"
+      data-testid="pm-chat-card"
       style={{
         width: '100%',
         minWidth: 0,
         maxWidth: '100%',
         minHeight: 0,
-        ...(fillHeight ? { flex: '1 1 auto' } : {}),
+        ...(fillHeight ? { flex: '1 1 auto' } : { height }),
       }}
     >
-      {promptId !== undefined && (
-        <div
-          title="对话只绑定并列出这条提示词的历史；AI 会先读取最新内容，再按你的要求修改，其它内容保持不变。"
-          style={{ flexShrink: 0 }}
-        >
+      <div className="pm-chat-head">
+        <div className="pm-chat-head-top">
+          <div className="pm-chat-title-wrap">
+            <div className="pm-chat-ai-logo">
+              <RobotOutlined />
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div className="pm-chat-head-title">AI 助手</div>
+              <div className="pm-chat-head-sub">
+                <span className={`pm-chat-status-dot ${configOk === false ? 'is-offline' : ''}`} />
+                <span className="pm-chat-head-sub-text">{connectionText}</span>
+              </div>
+            </div>
+          </div>
+          <div className="pm-chat-head-actions">
+            {onClose !== undefined && (
+              <button type="button" className="pm-chat-close" onClick={onClose} aria-label="关闭 AI 助手">
+                <CloseOutlined />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="pm-chat-pills">
+          <span className="pm-chat-pill pm-chat-pill-prompt" title="当前对话范围">
+            <RobotOutlined />
+            {promptId === undefined ? (
+              '通用对话'
+            ) : (
+              <>
+                {promptTitle === undefined || promptTitle === '' ? '(无标题)' : promptTitle}
+                <span className="pm-chat-pill-id">#{promptId}</span>
+              </>
+            )}
+          </span>
+          {toolCount > 0 && <span className="pm-chat-pill">{toolCount} 次工具调用</span>}
+        </div>
+
+        {(conversations.length > 0 || currentId !== null) && (
+        <div className="pm-chat-sessions-row">
+          <div className="pm-chat-sessions">
+            {conversations.map((conversation) => (
+              <button
+                key={conversation.id}
+                type="button"
+                className={`pm-session-chip ${conversation.id === currentId ? 'is-active' : ''}`}
+                disabled={streaming}
+                title={conversation.title}
+                onClick={() => {
+                  const nextModelId =
+                    conversation.model_id != null && models.some((model) => model.id === conversation.model_id)
+                      ? conversation.model_id
+                      : (defaultModelId ?? selectedModelId);
+                  if (nextModelId !== null && nextModelId !== selectedModelId) {
+                    setSelectedModelId(nextModelId);
+                  }
+                  if (typeof conversation.temperature === 'number') {
+                    const saved = conversation.temperature;
+                    setTemperature(
+                      Math.min(tempSettings.max_temperature, Math.max(tempSettings.min_temperature, saved)),
+                    );
+                  } else {
+                    const nextModel = models.find((model) => model.id === nextModelId);
+                    if (nextModel !== undefined) setTemperature(nextModel.temperature);
+                  }
+                  void loadConversation(conversation.id);
+                }}
+              >
+                {conversation.title}
+              </button>
+            ))}
+          </div>
+          <div className="pm-chat-session-actions">
+            {currentId !== null && (
+              <button
+                type="button"
+                className="pm-session-new"
+                onClick={startNew}
+                disabled={streaming}
+              >
+                <PlusOutlined /> 新对话
+              </button>
+            )}
+            {currentId !== null && (
+              <Popconfirm
+                title="删除当前会话？"
+                description="该会话的消息记录会被删除，不影响已创建/修改的提示词。"
+                onConfirm={() => void removeCurrent()}
+                disabled={currentId === null || streaming}
+              >
+                <button
+                  type="button"
+                  className="pm-chat-delete-btn"
+                  disabled={streaming}
+                  aria-label="删除当前会话"
+                  title="删除当前会话"
+                >
+                  <DeleteOutlined />
+                </button>
+              </Popconfirm>
+            )}
+          </div>
+        </div>
+        )}
+      </div>
+
+      {configOk === false && (
+        <div className="pm-chat-alerts">
           <Alert
-            type="info"
+            type="warning"
             showIcon
-            icon={<RobotOutlined />}
-            style={{ padding: '5px 10px' }}
-            message={
-              <Space size={6} wrap style={{ fontSize: 12 }}>
-                <span>针对提示词</span>
-                <Tag color="blue" style={{ marginInlineEnd: 0 }}>
-                  #{promptId}
-                </Tag>
-                <Typography.Text strong style={{ fontSize: 12 }}>
-                  {promptTitle === undefined || promptTitle === '' ? '(无标题)' : promptTitle}
-                </Typography.Text>
-                <span>修改对话</span>
-              </Space>
+            message="尚未配置可用模型：请先到「管理 → 模型配置」创建并启用渠道，再在渠道下添加模型。"
+            action={
+              onOpenModelConfig === undefined ? undefined : (
+                <Button size="small" icon={<SettingOutlined />} onClick={onOpenModelConfig}>
+                  去配置
+                </Button>
+              )
             }
           />
         </div>
       )}
 
-      {configOk === false && (
-        <Alert
-          type="warning"
-          showIcon
-          style={{ flexShrink: 0, padding: '5px 10px' }}
-          message="尚未配置大模型：请先到「管理 → 模型配置」填写 Base URL、API Key 与模型名。"
-          action={
-            onOpenModelConfig === undefined ? undefined : (
-              <Button size="small" icon={<SettingOutlined />} onClick={onOpenModelConfig}>
-                去配置
-              </Button>
-            )
-          }
-        />
-      )}
-
-      <Flex gap={6} wrap={false} align="center" style={{ flexShrink: 0 }}>
-        <Select
-          size="small"
-          style={{ minWidth: 120, flex: '1 1 140px' }}
-          value={currentId ?? ''}
-          placeholder={promptId === undefined ? '选择历史会话' : '选择这条提示词的会话'}
-          disabled={streaming}
-          options={[
-            ...(currentId === null ? [{ value: '', label: promptId === undefined ? '新对话' : '新对话（针对这条提示词）' }] : []),
-            ...conversations.map((c) => ({ value: c.id, label: c.title })),
-          ]}
-          onChange={(value: string) => {
-            if (value === '') startNew();
-            else void loadConversation(value);
-          }}
-        />
-        <Button size="small" icon={<PlusOutlined />} onClick={startNew} disabled={streaming || currentId === null}>
-          新对话
-        </Button>
-        <Popconfirm
-          title="删除当前会话？"
-          description="该会话的消息记录会被删除，不影响已创建/修改的提示词。"
-          onConfirm={() => void removeCurrent()}
-          disabled={currentId === null || streaming}
-        >
-          <Button size="small" icon={<DeleteOutlined />} danger disabled={currentId === null || streaming}>
-            删除
-          </Button>
-        </Popconfirm>
-      </Flex>
-
-      <Card
-        size="small"
-        data-testid="pm-chat-card"
-        styles={{
-          body: {
-            padding: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            flex: '1 1 auto',
-            minHeight: 0,
-            minWidth: 0,
-            overflow: 'hidden',
-          },
-        }}
-        style={{
-          ...(fillHeight ? { flex: '1 1 auto' } : { height }),
-          minHeight: 0,
-          maxWidth: '100%',
-          minWidth: 0,
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-        }}
-      >
-        <div
-          data-testid="pm-chat-scroll"
-          style={{ flex: 1, minHeight: 0, minWidth: 0, overflowY: 'auto', overflowX: 'hidden', padding: 16 }}
-        >
-          {loadingHistory ? (
-            <Flex align="center" justify="center" style={{ height: '100%' }}>
-              <Space>
-                <LoadingOutlined />
-                正在加载会话…
-              </Space>
+      <div data-testid="pm-chat-scroll" className="pm-chat-messages">
+        {loadingHistory ? (
+          <Flex align="center" justify="center" style={{ height: '100%' }}>
+            <Space>
+              <LoadingOutlined />
+              正在加载会话…
+            </Space>
+          </Flex>
+        ) : items.length === 0 ? (
+          <Flex vertical align="center" gap={10} style={{ padding: '10px 8px' }} className="pm-chat-empty">
+            <div className="pm-chat-empty-icon">
+              <RobotOutlined />
+            </div>
+            <Typography.Text strong style={{ fontSize: 14 }}>
+              {promptId === undefined ? '用自然语言管理提示词' : '直接描述你想怎么修改这条提示词'}
+            </Typography.Text>
+            <Typography.Text type="secondary" style={{ fontSize: 12, textAlign: 'center' }}>
+              {promptId === undefined
+                ? '例如：「帮我新建一个代码审查提示词，包含语言和代码两个变量」'
+                : '无需说明是哪一条：当前对话已绑定到这条提示词，直接说修改要求即可。'}
+            </Typography.Text>
+            <Flex gap={6} wrap justify="center" className="pm-suggestion-chips">
+              {suggestions.map((text) => (
+                <Button key={text} size="small" className="pm-suggestion-chip" onClick={() => setInput(text)}>
+                  {text}
+                </Button>
+              ))}
             </Flex>
-          ) : items.length === 0 ? (
-            <Flex vertical align="center" gap={8} style={{ padding: '10px 8px' }}>
-              <RobotOutlined style={{ fontSize: 28, opacity: 0.6 }} />
-              <Typography.Text strong style={{ fontSize: 13 }}>
-                {promptId === undefined ? '用自然语言管理提示词' : '直接描述你想怎么修改这条提示词'}
-              </Typography.Text>
-              <Typography.Text type="secondary" style={{ fontSize: 12, textAlign: 'center' }}>
-                {promptId === undefined
-                  ? '例如：「帮我新建一个代码审查提示词，包含语言和代码两个变量」'
-                  : '无需说明是哪一条：当前对话已绑定到这条提示词，直接说修改要求即可。'}
-              </Typography.Text>
-              <Flex gap={6} wrap justify="center">
-                {suggestions.map((text) => (
-                  <Button key={text} size="small" onClick={() => setInput(text)}>
-                    {text}
-                  </Button>
-                ))}
-              </Flex>
-            </Flex>
-          ) : (
-            <Flex vertical gap={12} style={{ minWidth: 0, maxWidth: '100%' }}>
-              {items.map((item) => {
-                if (item.kind === 'user') {
-                  return (
-                    <Flex key={item.key} justify="flex-end">
-                      <div
-                        style={{
-                          maxWidth: '85%',
-                          minWidth: 0,
-                          boxSizing: 'border-box',
-                          padding: '8px 12px',
-                          borderRadius: 12,
-                          background: 'var(--pm-accent, #1677ff)',
-                          color: '#fff',
-                          whiteSpace: 'pre-wrap',
-                          wordBreak: 'break-word',
-                          overflowWrap: 'anywhere',
-                        }}
-                      >
-                        {item.text}
+          </Flex>
+        ) : (
+          <Flex vertical gap={14} style={{ minWidth: 0, maxWidth: '100%' }}>
+            {items.map((item, index) => {
+              const previousKind = index > 0 ? items[index - 1]?.kind : undefined;
+              if (item.kind === 'user') {
+                return (
+                  <Flex key={item.key} justify="flex-end">
+                    <div className="pm-chat-bubble-user">{item.text}</div>
+                  </Flex>
+                );
+              }
+              if (item.kind === 'assistant') {
+                const thinking = item.text === '' && item.closed !== true && streaming;
+                return (
+                  <div key={item.key} className="pm-chat-ai-block">
+                    <div className="pm-msg-label">
+                      <span className="pm-msg-dot" />
+                      AI ASSISTANT
+                      {item.closed !== true && streaming && <LoadingOutlined style={{ fontSize: 10 }} />}
+                    </div>
+                    {thinking ? (
+                      <div className="pm-chat-thinking">思考中…</div>
+                    ) : (
+                      <div className="pm-chat-ai-text">{item.text}</div>
+                    )}
+                  </div>
+                );
+              }
+              if (item.kind === 'tool') {
+                const open = expandedTools.has(item.key);
+                const argsObj = asRecord(item.toolArgs);
+                const target = argsObj['id'];
+                const targetText =
+                  typeof target === 'number' || typeof target === 'string' ? ` #${String(target)}` : '';
+                const showLabel = previousKind !== 'tool';
+                return (
+                  <div key={item.key} className="pm-chat-tool-block">
+                    {showLabel && (
+                      <div className="pm-msg-label">
+                        <span className={`pm-msg-dot ${previousKind === 'assistant' ? 'is-tool' : ''}`} />
+                        {previousKind === 'assistant' ? '工具记录' : 'AI ASSISTANT'}
                       </div>
-                    </Flex>
-                  );
-                }
-                if (item.kind === 'assistant') {
-                  return (
-                    <Flex key={item.key} justify="flex-start">
-                      <div
-                        style={{
-                          maxWidth: '92%',
-                          minWidth: 0,
-                          boxSizing: 'border-box',
-                          padding: '8px 12px',
-                          borderRadius: 12,
-                          background: 'rgba(127,127,127,0.08)',
-                          whiteSpace: 'pre-wrap',
-                          wordBreak: 'break-word',
-                          overflowWrap: 'anywhere',
-                          lineHeight: 1.65,
-                        }}
-                      >
-                        <Flex align="center" gap={6} style={{ marginBottom: item.text === '' ? 0 : 4 }}>
-                          <RobotOutlined />
-                          <Typography.Text strong style={{ fontSize: 12 }}>
-                            AI 助手
-                          </Typography.Text>
-                          {item.closed !== true && streaming && <LoadingOutlined style={{ fontSize: 11 }} />}
-                        </Flex>
-                        {item.text === '' && item.closed !== true && streaming ? '思考中…' : item.text}
-                      </div>
-                    </Flex>
-                  );
-                }
-                if (item.kind === 'tool') {
-                  const open = expandedTools.has(item.key);
-                  return (
-                    <Card
-                      key={item.key}
-                      size="small"
+                    )}
+                    <div
+                      className={`pm-chat-tool-card ${open ? 'is-open' : ''}`}
                       role="button"
                       tabIndex={0}
                       aria-expanded={open}
@@ -676,63 +805,33 @@ export default function ChatPanel({
                           toggleTool(item.key);
                         }
                       }}
-                      className="pm-chat-tool-card"
-                      style={{
-                        width: '100%',
-                        maxWidth: '100%',
-                        minWidth: 0,
-                        overflow: 'hidden',
-                        cursor: 'pointer',
-                      }}
-                      styles={{
-                        header: { padding: '6px 10px', minWidth: 0, overflow: 'hidden' },
-                        body: {
-                          display: open ? 'block' : 'none',
-                          padding: 10,
-                          minWidth: 0,
-                          maxWidth: '100%',
-                          overflow: 'hidden',
-                          boxSizing: 'border-box',
-                        },
-                      }}
-                      title={
-                        <Flex align="center" gap={6} style={{ minWidth: 0, overflow: 'hidden' }}>
-                          <ToolOutlined style={{ flex: '0 0 auto' }} />
-                          <Typography.Text ellipsis style={{ fontSize: 12, minWidth: 0 }}>
-                            {item.toolTitle === undefined ? '工具调用' : item.toolTitle} ·{' '}
-                            <span className="pm-mono">{item.toolName ?? ''}</span>
-                          </Typography.Text>
-                        </Flex>
-                      }
-                      extra={
-                        <Space size={4} style={{ flex: '0 0 auto' }}>
-                          {item.running === true ? (
-                            <Tag icon={<LoadingOutlined />} color="processing" style={{ marginInlineEnd: 0 }}>
-                              执行中
-                            </Tag>
-                          ) : item.ok === true ? (
-                            <Tag icon={<CheckOutlined />} color="green" style={{ marginInlineEnd: 0 }}>
-                              成功
-                            </Tag>
-                          ) : (
-                            <Tag icon={<CloseOutlined />} color="red" style={{ marginInlineEnd: 0 }}>
-                              失败
-                            </Tag>
-                          )}
-                          <RightOutlined
-                            aria-label={open ? '收起步骤' : '展开步骤'}
-                            style={{
-                              fontSize: 11,
-                              color: 'rgba(127,127,127,0.8)',
-                              transform: open ? 'rotate(90deg)' : 'none',
-                              transition: 'transform 0.2s ease',
-                            }}
-                          />
-                        </Space>
-                      }
                     >
+                      <div className="pm-tool-head">
+                        <RightOutlined className="pm-tool-chevron" />
+                        <span className="pm-tool-name pm-mono">{item.toolName ?? 'tool'}</span>
+                        <span className="pm-tool-sep">·</span>
+                        <span className="pm-tool-title">
+                          {(item.toolTitle ?? TOOL_TITLES[item.toolName ?? '']) || '工具调用'}
+                          {targetText}
+                        </span>
+                        <span
+                          className={`pm-tool-status ${
+                            item.running === true ? 'is-running' : item.ok === true ? 'is-ok' : 'is-fail'
+                          }`}
+                        >
+                          {item.running === true ? (
+                            <>
+                              <LoadingOutlined /> 执行中
+                            </>
+                          ) : item.ok === true ? (
+                            '完成'
+                          ) : (
+                            '失败'
+                          )}
+                        </span>
+                      </div>
                       {open && (
-                        <Flex vertical gap={8} style={{ minWidth: 0, maxWidth: '100%' }}>
+                        <div className="pm-tool-body">
                           {item.toolArgs !== undefined && (
                             <div style={{ minWidth: 0 }}>
                               <Typography.Text type="secondary" style={{ fontSize: 11 }}>
@@ -758,89 +857,155 @@ export default function ChatPanel({
                               正在执行，请稍候…
                             </Typography.Text>
                           )}
-                        </Flex>
+                        </div>
                       )}
-                    </Card>
-                  );
-                }
-                return (
-                  <Card
-                    key={item.key}
-                    size="small"
-                    style={{ borderColor: '#d48806', width: '100%', maxWidth: '100%', minWidth: 0, overflow: 'hidden' }}
-                    styles={{ header: { minWidth: 0, overflow: 'hidden' }, body: { minWidth: 0, overflow: 'hidden' } }}
-                    title={
-                      <Space size={6}>
-                        <Typography.Text strong style={{ fontSize: 12 }}>
-                          需要确认：{item.toolTitle ?? item.toolName}
-                        </Typography.Text>
-                        {item.actionStatus === 'approved' && <Tag color="green">已确认</Tag>}
-                        {item.actionStatus === 'rejected' && <Tag>已拒绝</Tag>}
-                        {item.actionStatus === 'pending' && <Tag color="gold">等待确认</Tag>}
-                      </Space>
-                    }
-                  >
-                    <Space direction="vertical" size={8} style={{ width: '100%' }}>
-                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                        {item.description === undefined || item.description === ''
-                          ? '该操作具有破坏性，需要你的确认后才会执行。'
-                          : item.description}
-                      </Typography.Text>
-                      <pre className="pm-mono" style={{ ...CODE_BLOCK_STYLE, maxHeight: 160 }}>
-                        {pretty(item.toolArgs)}
-                      </pre>
-                      {item.actionStatus === 'pending' && (
-                        <Space>
-                          <Button
-                            type="primary"
-                            danger
-                            size="small"
-                            disabled={streaming}
-                            onClick={() => void resolveAction(item, true)}
-                          >
-                            确认执行
-                          </Button>
-                          <Button size="small" disabled={streaming} onClick={() => void resolveAction(item, false)}>
-                            拒绝
-                          </Button>
-                        </Space>
-                      )}
-                    </Space>
-                  </Card>
+                    </div>
+                  </div>
                 );
-              })}
-              <div ref={bottomRef} />
-            </Flex>
-          )}
-        </div>
-        <div style={{ flexShrink: 0, minWidth: 0, borderTop: '1px solid rgba(127,127,127,0.18)', padding: 10 }}>
-          {error !== null && (
-            <Alert type="error" message={error} showIcon style={{ marginBottom: 8 }} closable onClose={() => setError(null)} />
-          )}
-          <Flex gap={8} align="flex-end">
-            <Input.TextArea
-              value={input}
-              onChange={(event) => setInput(event.target.value)}
-              placeholder={
-                promptId === undefined
-                  ? '描述你想对提示词/文件夹/标签做什么…（Enter 发送，Shift+Enter 换行）'
-                  : '直接说想怎么改这条提示词…（Enter 发送，Shift+Enter 换行）'
               }
-              autoSize={{ minRows: 3, maxRows: 10 }}
-              disabled={streaming}
-              onPressEnter={(event) => {
-                if (!event.shiftKey) {
-                  event.preventDefault();
-                  void send();
-                }
-              }}
-            />
-            <Button type="primary" icon={<SendOutlined />} loading={streaming} onClick={() => void send()} disabled={input.trim() === ''}>
-              发送
-            </Button>
+              const argsObj = asRecord(item.toolArgs);
+              const target = argsObj['id'];
+              const targetText =
+                typeof target === 'number' || typeof target === 'string' ? ` #${String(target)}` : '';
+              return (
+                <div key={item.key} className={`pm-chat-confirm-card status-${item.actionStatus ?? 'pending'}`}>
+                  <div className="pm-confirm-top">
+                    <div className="pm-confirm-title">
+                      <span className="pm-confirm-icon">⚠</span>
+                      {item.actionStatus === 'approved'
+                        ? '已确认执行'
+                        : item.actionStatus === 'rejected'
+                          ? '已拒绝操作'
+                          : '等待确认'}{' '}
+                      · <span className="pm-mono">{item.toolName}</span>
+                      {targetText}
+                    </div>
+                    {item.actionStatus === 'approved' && <span className="pm-confirm-badge is-ok">已确认</span>}
+                    {item.actionStatus === 'rejected' && <span className="pm-confirm-badge">已拒绝</span>}
+                  </div>
+                  <div className="pm-confirm-desc">
+                    {item.description === undefined || item.description === ''
+                      ? '该操作具有破坏性，需要你的确认后才会执行。'
+                      : item.description}
+                  </div>
+                  {item.actionStatus === 'pending' && (
+                    <div className="pm-confirm-actions">
+                      <Button
+                        type="primary"
+                        size="small"
+                        className="pm-confirm-ok"
+                        disabled={streaming}
+                        onClick={() => void resolveAction(item, true)}
+                      >
+                        确认执行
+                      </Button>
+                      <Button
+                        size="small"
+                        className="pm-confirm-no"
+                        disabled={streaming}
+                        onClick={() => void resolveAction(item, false)}
+                      >
+                        拒绝
+                      </Button>
+                    </div>
+                  )}
+                  <details className="pm-confirm-args">
+                    <summary>查看调用参数</summary>
+                    <pre className="pm-mono" style={{ ...CODE_BLOCK_STYLE, maxHeight: 160 }}>
+                      {pretty(item.toolArgs)}
+                    </pre>
+                  </details>
+                </div>
+              );
+            })}
+            <div ref={bottomRef} />
           </Flex>
+        )}
+      </div>
+
+      <div className="pm-chat-composer">
+        {error !== null && (
+          <Alert type="error" message={error} showIcon style={{ marginBottom: 8 }} closable onClose={() => setError(null)} />
+        )}
+        <div className="pm-chat-composer-box">
+          <Input.TextArea
+            value={input}
+            onChange={(event) => setInput(event.target.value)}
+            placeholder="继续描述你想怎么改…"
+            autoSize={{ minRows: 2, maxRows: 8 }}
+            disabled={streaming}
+            onPressEnter={(event) => {
+              if (!event.shiftKey) {
+                event.preventDefault();
+                void send();
+              }
+            }}
+          />
+          <div className="pm-chat-composer-bar">
+            <div className="pm-chat-composer-controls">
+              {groupedModelOptions.length > 0 && (
+                <Select
+                  size="small"
+                  aria-label="渠道与模型"
+                  className="pm-composer-model-select"
+                  popupMatchSelectWidth={300}
+                  value={selectedModelId ?? undefined}
+                  disabled={streaming || models.length === 0}
+                  options={groupedModelOptions}
+                  onChange={(value: number) => selectModel(Number(value))}
+                />
+              )}
+              <Popover
+                trigger="click"
+                placement="topLeft"
+                content={
+                  <div className="pm-temp-popover">
+                    <div className="pm-temp-popover-head">
+                      <span>温度 Temperature</span>
+                      <b className="pm-mono">{temperature.toFixed(1)}</b>
+                    </div>
+                    <Slider
+                      min={tempSettings.min_temperature}
+                      max={tempSettings.max_temperature}
+                      step={0.1}
+                      value={temperature}
+                      onChange={(value: number) => setTemperature(Number(value))}
+                    />
+                    <div className="pm-temp-scale">
+                      <span>{tempSettings.min_temperature.toFixed(1)} 稳定</span>
+                      <span>{((tempSettings.min_temperature + tempSettings.max_temperature) / 2).toFixed(1)} 均衡</span>
+                      <span>{tempSettings.max_temperature.toFixed(1)} 发散</span>
+                    </div>
+                    <div className="pm-temp-note">
+                      全局默认温度 {tempSettings.default_temperature.toFixed(1)}，允许范围{' '}
+                      {tempSettings.min_temperature.toFixed(1)}–{tempSettings.max_temperature.toFixed(1)}
+                      （可在「模型配置」中修改）。温度越低输出越稳定，适合工具调用与结构化输出；越高越发散。只作用于当前会话，发送消息时一并生效。
+                    </div>
+                  </div>
+                }
+              >
+                <button type="button" className="pm-temp-pill" title="调整温度">
+                  <SlidersOutlined />
+                  <span>温度 {temperature.toFixed(1)}</span>
+                </button>
+              </Popover>
+            </div>
+            <Button
+              type="primary"
+              className="pm-chat-send"
+              icon={<SendOutlined />}
+              loading={streaming}
+              onClick={() => void send()}
+              disabled={input.trim() === ''}
+              aria-label="发送"
+            />
+          </div>
         </div>
-      </Card>
+        <div className="pm-chat-composer-hint">
+          <span>Enter 发送 · Shift + Enter 换行</span>
+          <span>破坏性操作需确认</span>
+        </div>
+      </div>
     </Flex>
   );
 }

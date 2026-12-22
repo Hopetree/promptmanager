@@ -118,6 +118,7 @@ export default function App() {
             onCycleTheme={cycleTheme}
             onSignedOut={signedOut}
             onOpenAdmin={() => navigate('admin')}
+            username={username ?? ''}
           />
         )}
       </AntdApp>

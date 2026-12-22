@@ -1,5 +1,6 @@
-import { InboxOutlined } from '@ant-design/icons';
-import { Card, Flex, Typography, theme } from 'antd';
+import { InboxOutlined, PlusOutlined } from '@ant-design/icons';
+import { Button, Card, Flex, Typography, theme } from 'antd';
+import { extractVariablesLocal, folderNameOf, formatListDateTime } from '../pure';
 import type { Folder, Prompt, PromptListResponse, Tag } from '../types';
 import FavoriteStar from './FavoriteStar';
 import { PromptDetailPanel, type PromptMetaPatch } from './PromptDetail';
@@ -42,6 +43,12 @@ interface SplitViewProps {
   onMetaChange: (prompt: Prompt, patch: PromptMetaPatch) => void;
   /** FR-70：中栏条目拖拽结束 → 给出当前列表完整新顺序（服务端落库由 Workspace 负责） */
   onReorder: (ids: number[]) => void;
+  /** 列表工具栏（搜索 / 排序 / 视图切换 / 收藏开关）由外层传入并渲染在列表卡片内 */
+  toolbar?: React.ReactNode;
+  /** 新建提示词 */
+  onCreate?: () => void;
+  /** 列表底部（分页） */
+  listFooter?: React.ReactNode;
 }
 
 /**
@@ -80,6 +87,9 @@ export default function SplitView({
   onToggleFavorite,
   onMetaChange,
   onReorder,
+  toolbar,
+  onCreate,
+  listFooter,
 }: SplitViewProps) {
   const { token } = theme.useToken();
   const items = data?.items ?? [];
@@ -100,6 +110,8 @@ export default function SplitView({
         strategy="list"
         renderItem={(prompt, { handle, dragging, setNodeRef, style, rootListeners }) => {
           const active = selected !== null && selected.id === prompt.id;
+          const noteText = prompt.notes.trim();
+          const preview = noteText === '' ? '（暂无备注）' : noteText;
           return (
             <div
               // FR-75 ③：条目本体可拖（手柄保留，供键盘与视觉提示）
@@ -113,7 +125,7 @@ export default function SplitView({
               onClick={() => onSelect(prompt)}
               onDoubleClick={() => onSelect(prompt)}
             >
-              {/* FR-71：条目只留 标题（单行截断）+ 备注（固定两行）；元信息与正文摘要全部去掉 */}
+              {/* FR-71：条目显示标题（单行截断）+ 备注（最多两行，超出省略） */}
               <Flex align="center" gap={4}>
                 <FavoriteStar prompt={prompt} testid={`pm-fav-split-${String(prompt.id)}`} onToggle={onToggleFavorite} />
                 <Typography.Text strong ellipsis style={{ fontSize: 13, minWidth: 0 }}>
@@ -121,8 +133,20 @@ export default function SplitView({
                 </Typography.Text>
                 <span style={{ marginLeft: 'auto', flex: '0 0 auto' }}>{handle}</span>
               </Flex>
-              <div className="pm-split-notes" title={prompt.notes === '' ? undefined : prompt.notes}>
-                {prompt.notes}
+              <div className="pm-split-notes" title={noteText === '' ? undefined : noteText}>
+                {preview}
+              </div>
+              <div className="pm-split-meta">
+                <span
+                  className="pm-split-folder-dot"
+                  style={{
+                    background: ['#5B5BD6', '#FF7A59', '#1FC8A0', '#F5A524', '#8B5CF6', '#2B7FD4'][(Math.max(1, prompt.folder_id ?? 1) - 1) % 6],
+                  }}
+                />
+                <span>{folderNameOf(folders, prompt.folder_id)}</span>
+                <span className="pm-mono pm-split-vtag">v{prompt.version_no}</span>
+                <span className="pm-split-vars">变量 {extractVariablesLocal(prompt.user_prompt).length}</span>
+                <span>{formatListDateTime(prompt.updated_at)}</span>
               </div>
             </div>
           );
@@ -133,25 +157,46 @@ export default function SplitView({
   })();
 
   return (
-    <Flex gap={12} align="stretch" className="pm-split" data-testid="pm-view-split">
+    <Flex gap={14} align="stretch" className="pm-split" data-testid="pm-view-split">
       <Card
         size="small"
-        className="pm-split-list"
-        styles={{ body: { padding: 6 } }}
+        className="pm-split-list pm-card-surface"
+        styles={{ body: { padding: 14 } }}
         /* FR-71：桌面中栏宽度 -8%（三档 clamp 各缩小 8%：实测 366px @1600 → 337px，比值 0.92）。
            FR-90：**移动端必须撑满可用宽度** —— 原来的 clamp 与断点无关，390 宽时 `31.3%` ≈ 112px 会被
            clamp 下限抬到 276px，而可用宽度是 358px（390 − 2×16 内边距）⇒ 右侧白空 82px。
            移动端改 `flex: 1 1 100%`（单栏降级时右栏不渲染，中栏独占整行）。 */
-        style={{ flex: isMobile ? '1 1 100%' : '0 0 clamp(276px, 31.3%, 350px)', minWidth: 0 }}
+        style={{ flex: isMobile ? '1 1 100%' : '0 0 clamp(292px, 30%, 356px)', minWidth: 0 }}
       >
+        <div className="pm-list-card-head">
+          <div>
+            <div className="pm-list-card-eyebrow">LIBRARY / 提示词库</div>
+            <h2 className="pm-list-card-title">
+              全部提示词 <span>{data?.total ?? 0} 条</span>
+            </h2>
+          </div>
+          {onCreate !== undefined && (
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={onCreate}
+              data-testid="header-new"
+              className="pm-card-new-btn"
+            >
+              新建
+            </Button>
+          )}
+        </div>
+        {toolbar !== undefined && <div className="pm-list-card-toolbar">{toolbar}</div>}
         {list}
+        {listFooter !== undefined && <div className="pm-split-list-footer">{listFooter}</div>}
       </Card>
 
       {!isMobile && (
         <Card
           size="small"
-          className="pm-split-detail"
-          styles={{ body: { padding: 16 } }}
+          className="pm-split-detail pm-card-surface"
+          styles={{ body: { padding: '22px 28px 0' } }}
           style={{ flex: '1 1 auto', minWidth: 0 }}
         >
           {selected === null ? (

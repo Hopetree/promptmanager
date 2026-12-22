@@ -1,11 +1,15 @@
 import {
   ApiOutlined,
+  AppstoreOutlined,
   DatabaseOutlined,
+  FolderOutlined,
   KeyOutlined,
   ReloadOutlined,
   RobotOutlined,
+  SearchOutlined,
   SettingOutlined,
   SwapOutlined,
+  TagsOutlined,
 } from '@ant-design/icons';
 import {
   Alert,
@@ -35,6 +39,7 @@ import { formatDateTime, maskToken, truncateTokenName } from '../pure';
 import type {
   AssistantSettingsView,
   LLMConfigView,
+  LLMModelView,
   MCPInventory,
   MCPToolInfo,
   Prompt,
@@ -63,7 +68,7 @@ export function OverviewPanel({ onNavigate, onUnauthorized }: OverviewProps) {
   const { message } = AntdApp.useApp();
   const [loading, setLoading] = useState(true);
   const [counts, setCounts] = useState({ prompts: 0, folders: 0, tags: 0, tokens: 0, mcp: 0 });
-  const [model, setModel] = useState<LLMConfigView | null>(null);
+  const [models, setModels] = useState<LLMModelView[]>([]);
   const [recent, setRecent] = useState<Prompt[]>([]);
 
   const load = useCallback(async (): Promise<void> => {
@@ -75,7 +80,7 @@ export function OverviewPanel({ onNavigate, onUnauthorized }: OverviewProps) {
         api.tags(),
         api.tokens(),
         api.mcpInventory(),
-        api.llmConfig(),
+        api.llmModels(),
       ]);
       setCounts({
         prompts: prompts.total,
@@ -85,7 +90,7 @@ export function OverviewPanel({ onNavigate, onUnauthorized }: OverviewProps) {
         mcp: mcp.counts.total,
       });
       setRecent(prompts.items);
-      setModel(llm);
+      setModels(llm.items);
     } catch (error) {
       handleAuth(error, onUnauthorized, (text) => void message.error(text));
     } finally {
@@ -97,42 +102,45 @@ export function OverviewPanel({ onNavigate, onUnauthorized }: OverviewProps) {
     void load();
   }, [load]);
 
+  const defaultModel = models.find((item) => item.is_default) ?? models[0] ?? null;
+  const stats = [
+    { key: 'prompts', label: '提示词', value: String(counts.prompts), hint: '已沉淀', tone: 'indigo', icon: <AppstoreOutlined /> },
+    { key: 'folders', label: '文件夹', value: String(counts.folders), hint: '分类目录', tone: 'coral', icon: <FolderOutlined /> },
+    { key: 'tags', label: '标签', value: String(counts.tags), hint: '灵活检索', tone: 'mint', icon: <TagsOutlined /> },
+    { key: 'tokens', label: 'API 令牌', value: String(counts.tokens), hint: 'MCP / CLI', tone: 'amber', icon: <KeyOutlined /> },
+    { key: 'mcp', label: 'MCP 工具', value: `${String(counts.mcp)} 个`, hint: '读写能力', tone: 'violet', icon: <ApiOutlined /> },
+    {
+      key: 'models',
+      label: '大模型',
+      value: models.length > 0 ? `${String(models.length)} 个` : '未配置',
+      hint: defaultModel === null ? '点击右侧「模型配置」' : `默认：${defaultModel.name}`,
+      tone: 'rose',
+      icon: <RobotOutlined />,
+    },
+  ];
+
   return (
-    <Flex vertical gap={16}>
-      <Flex wrap gap={12}>
-        <Card size="small" style={{ minWidth: 150, flex: '1 1 150px' }}>
-          <Statistic title="提示词" value={counts.prompts} />
-        </Card>
-        <Card size="small" style={{ minWidth: 150, flex: '1 1 150px' }}>
-          <Statistic title="文件夹" value={counts.folders} />
-        </Card>
-        <Card size="small" style={{ minWidth: 150, flex: '1 1 150px' }}>
-          <Statistic title="标签" value={counts.tags} />
-        </Card>
-        <Card size="small" style={{ minWidth: 150, flex: '1 1 150px' }}>
-          <Statistic title="API 令牌" value={counts.tokens} />
-        </Card>
-        <Card size="small" style={{ minWidth: 150, flex: '1 1 150px' }}>
-          <Statistic title="MCP 工具" value={counts.mcp} suffix="个" />
-        </Card>
-        <Card size="small" style={{ minWidth: 180, flex: '1 1 180px' }}>
-          <Statistic
-            title="大模型"
-            value={model !== null && model.configured ? '已配置' : '未配置'}
-            valueStyle={{ fontSize: 20 }}
-          />
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {model !== null && model.configured ? model.model : '点击右侧「模型配置」'}
-          </Typography.Text>
-        </Card>
-      </Flex>
+    <Flex vertical gap={16} className="pm-overview-stack">
+      <div className="pm-stat-grid">
+        {stats.map((stat) => (
+          <div key={stat.key} className={`pm-stat-card tone-${stat.tone}`}>
+            <div className="pm-stat-icon">{stat.icon}</div>
+            <div className="pm-stat-body">
+              <div className="pm-stat-label">{stat.label}</div>
+              <div className="pm-stat-value">{stat.value}</div>
+              <div className="pm-stat-hint">{stat.hint}</div>
+            </div>
+          </div>
+        ))}
+      </div>
 
       <Card
         size="small"
+        className="pm-quick-card"
         title="快捷入口"
-        extra={<Button size="small" icon={<ReloadOutlined />} onClick={() => void load()} loading={loading} />}
+        extra={<Button size="small" icon={<ReloadOutlined />} onClick={() => void load()} loading={loading} aria-label="刷新" title="刷新" />}
       >
-        <Flex wrap gap={8}>
+        <Flex wrap gap={8} className="pm-quick-links">
           <Button icon={<RobotOutlined />} type="primary" onClick={() => onNavigate('ai')}>
             AI 助手对话管理
           </Button>
@@ -151,7 +159,7 @@ export function OverviewPanel({ onNavigate, onUnauthorized }: OverviewProps) {
         </Flex>
       </Card>
 
-      <Card size="small" title="最近更新">
+      <Card size="small" title="最近更新" className="pm-recent-card">
         {loading ? (
           <LoadingState rows={4} label="正在加载概览…" />
         ) : (
@@ -159,9 +167,10 @@ export function OverviewPanel({ onNavigate, onUnauthorized }: OverviewProps) {
             size="small"
             dataSource={recent}
             locale={{ emptyText: <EmptyState title="还没有提示词" hint="回到工作台点击「新建」创建第一条提示词" /> }}
-            renderItem={(prompt) => (
-              <List.Item>
-                <Flex vertical gap={2} style={{ minWidth: 0 }}>
+            renderItem={(prompt, index) => (
+              <List.Item className="pm-recent-item">
+                <span className="pm-recent-dot" data-tone={String(index % 5)} />
+                <Flex vertical gap={2} style={{ minWidth: 0, flex: 1 }}>
                   <Typography.Text strong>{prompt.title === '' ? '(无标题)' : prompt.title}</Typography.Text>
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                     v{prompt.version_no} · 更新于 {formatDateTime(prompt.updated_at)}
@@ -364,23 +373,24 @@ export function MCPPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
         title="MCP 功能清单"
         extra={
           <Space wrap>
-            <Input.Search
+            <Input
               allowClear
+              prefix={<SearchOutlined />}
               placeholder="搜索工具名 / 说明"
-              style={{ width: 200 }}
+              style={{ width: 220 }}
               value={keyword}
               onChange={(event) => setKeyword(event.target.value)}
             />
             <Segmented
               value={filter}
               options={[
-                { value: 'all', label: `全部 ${String(inventory.counts.total)}` },
-                { value: 'read', label: `只读 ${String(inventory.counts.read)}` },
-                { value: 'write', label: `写入 ${String(inventory.counts.write)}` },
+                { value: 'all', label: '全部' },
+                { value: 'read', label: '只读' },
+                { value: 'write', label: '写入' },
               ]}
               onChange={(value) => setFilter(value as 'all' | 'read' | 'write')}
             />
-            <Button icon={<ReloadOutlined />} onClick={() => void load()} loading={loading} />
+            <Button icon={<ReloadOutlined />} onClick={() => void load()} loading={loading} aria-label="刷新 MCP 清单" title="刷新 MCP 清单" />
           </Space>
         }
       >
@@ -400,311 +410,6 @@ export function MCPPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
           }}
           locale={{ emptyText: <EmptyState title="没有匹配的工具" hint="调整筛选条件或搜索关键词" /> }}
         />
-      </Card>
-    </Flex>
-  );
-}
-
-// ───────────────────────── 模型配置 ─────────────────────────
-
-interface ModelPanelProps {
-  onUnauthorized: () => void;
-  onOpenAI: () => void;
-}
-
-interface ModelForm {
-  base_url: string;
-  model: string;
-  api_key?: string;
-  temperature: number;
-}
-
-interface AssistantPromptForm {
-  system_prompt: string;
-  bound_prompt_template: string;
-}
-
-const PRESETS = [
-  { label: 'OpenAI', base: 'https://api.openai.com/v1' },
-  { label: 'DeepSeek', base: 'https://api.deepseek.com/v1' },
-  { label: '通义千问', base: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
-  { label: 'Ollama 本地', base: 'http://127.0.0.1:11434/v1' },
-];
-
-export function ModelPanel({ onUnauthorized, onOpenAI }: ModelPanelProps) {
-  const { message } = AntdApp.useApp();
-  const [form] = Form.useForm<ModelForm>();
-  const [config, setConfig] = useState<LLMConfigView | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{ ok: boolean; message: string; latency_ms?: number } | null>(null);
-  const [assistantForm] = Form.useForm<AssistantPromptForm>();
-  const [assistantSettings, setAssistantSettings] = useState<AssistantSettingsView | null>(null);
-  const [savingAssistant, setSavingAssistant] = useState(false);
-
-  const applyAssistant = useCallback(
-    (view: AssistantSettingsView): void => {
-      setAssistantSettings(view);
-      assistantForm.setFieldsValue({
-        system_prompt: view.system_prompt,
-        bound_prompt_template: view.bound_prompt_template,
-      });
-    },
-    [assistantForm],
-  );
-
-  const applyConfig = useCallback(
-    (view: LLMConfigView): void => {
-      setConfig(view);
-      form.setFieldsValue({
-        base_url: view.base_url,
-        model: view.model,
-        api_key: '',
-        temperature: view.temperature,
-      });
-    },
-    [form],
-  );
-
-  const load = useCallback(async (): Promise<void> => {
-    setLoading(true);
-    try {
-      const [configView, assistantView] = await Promise.all([api.llmConfig(), api.assistantSettings()]);
-      applyConfig(configView);
-      applyAssistant(assistantView);
-    } catch (caught) {
-      handleAuth(caught, onUnauthorized, (text) => void message.error(text));
-    } finally {
-      setLoading(false);
-    }
-  }, [applyAssistant, applyConfig, message, onUnauthorized]);
-
-  const saveAssistant = async (): Promise<void> => {
-    setSavingAssistant(true);
-    try {
-      const values = await assistantForm.validateFields();
-      const view = await api.saveAssistantSettings({
-        system_prompt: values.system_prompt,
-        bound_prompt_template: values.bound_prompt_template,
-      });
-      applyAssistant(view);
-      message.success('AI 助手系统提示词已保存（立即生效）');
-    } catch (caught) {
-      if (caught instanceof ApiError && caught.status === 401) {
-        onUnauthorized();
-        return;
-      }
-      if (caught instanceof Error && 'errorFields' in caught) return;
-      void message.error(describeError(caught));
-    } finally {
-      setSavingAssistant(false);
-    }
-  };
-
-  const resetAssistantDefaults = (): void => {
-    if (assistantSettings === null) return;
-    assistantForm.setFieldsValue({
-      system_prompt: assistantSettings.default_system_prompt,
-      bound_prompt_template: assistantSettings.default_bound_prompt_template,
-    });
-    message.info('已填入默认内容，点击「保存系统提示词」后生效');
-  };
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const save = async (): Promise<void> => {
-    setSaving(true);
-    setTestResult(null);
-    try {
-      const values = await form.validateFields();
-      const view = await api.saveLLMConfig({
-        base_url: values.base_url,
-        model: values.model,
-        temperature: values.temperature,
-        ...(values.api_key === undefined || values.api_key.trim() === '' ? {} : { api_key: values.api_key }),
-      });
-      applyConfig(view);
-      message.success('模型配置已保存');
-    } catch (caught) {
-      if (caught instanceof ApiError && caught.status === 401) {
-        onUnauthorized();
-        return;
-      }
-      if (caught instanceof Error && 'errorFields' in caught) return;
-      void message.error(describeError(caught));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const test = async (): Promise<void> => {
-    setTesting(true);
-    setTestResult(null);
-    try {
-      const values = await form.validateFields();
-      const result = await api.testLLM({
-        base_url: values.base_url,
-        model: values.model,
-        temperature: values.temperature,
-        ...(values.api_key === undefined || values.api_key.trim() === '' ? {} : { api_key: values.api_key }),
-      });
-      setTestResult(result);
-    } catch (caught) {
-      if (caught instanceof ApiError && caught.status === 401) {
-        onUnauthorized();
-        return;
-      }
-      void message.error(describeError(caught));
-    } finally {
-      setTesting(false);
-    }
-  };
-
-  if (loading && config === null) return <LoadingState rows={5} label="正在加载模型配置…" />;
-
-  return (
-    <Flex vertical gap={16}>
-      <Alert
-        type={config?.configured === true ? 'success' : 'warning'}
-        showIcon
-        message={config?.configured === true ? `当前模型：${config.model}` : '平台尚未配置大模型'}
-        description={
-          config?.configured === true
-            ? `Base URL：${config.base_url}${config.api_key_tail === null ? '' : ` · API Key 尾号 ${config.api_key_tail}`}。API Key 使用 AES-256-GCM 加密存储，读取接口只返回脱敏信息。`
-            : '配置一个 OpenAI 兼容接口后，即可在「AI 助手」中通过对话创建与修改提示词、文件夹、标签和版本。'
-        }
-        action={
-          <Button size="small" type="primary" icon={<RobotOutlined />} onClick={onOpenAI}>
-            去 AI 对话
-          </Button>
-        }
-      />
-
-      <Card size="small" title="模型配置（单一配置 · OpenAI 兼容接口）">
-        <Form<ModelForm>
-          form={form}
-          layout="vertical"
-          initialValues={{ base_url: '', model: '', api_key: '', temperature: 0.2 }}
-          onFinish={() => void save()}
-        >
-          <Form.Item label="Base URL" name="base_url" rules={[{ required: true, message: '请填写 Base URL' }]}>
-            <Input placeholder="例如 https://api.deepseek.com/v1 或 http://127.0.0.1:11434/v1" />
-          </Form.Item>
-          <Flex gap={8} wrap style={{ marginTop: -8, marginBottom: 16 }}>
-            {PRESETS.map((preset) => (
-              <Button
-                key={preset.label}
-                size="small"
-                onClick={() => {
-                  form.setFieldValue('base_url', preset.base);
-                }}
-              >
-                {preset.label}
-              </Button>
-            ))}
-          </Flex>
-          <Form.Item
-            label="API Key"
-            name="api_key"
-            rules={[
-              {
-                validator: async (_rule, value: unknown) => {
-                  if (config?.configured === true) return;
-                  if (typeof value !== 'string' || value.trim() === '') {
-                    throw new Error('首次配置必须填写 API Key');
-                  }
-                  return;
-                },
-              },
-            ]}
-            extra={
-              config?.configured === true && config.api_key_set
-                ? `已设置（尾号 ${config.api_key_tail ?? '****'}）；留空表示保持不变。`
-                : 'API Key 只保存在服务端并加密存储，不会回显明文。Ollama 等本地服务可填任意占位值。'
-            }
-          >
-            <Input.Password
-              placeholder={config?.configured === true ? '留空保持不变' : '请输入 API Key'}
-              autoComplete="new-password"
-            />
-          </Form.Item>
-          <Form.Item label="模型名" name="model" rules={[{ required: true, message: '请填写模型名' }]}>
-            <Input placeholder="例如 deepseek-chat / qwen-plus / gpt-4o-mini / qwen2.5:7b" />
-          </Form.Item>
-          <Form.Item
-            label="Temperature"
-            name="temperature"
-            extra="通用对话 / 提示词生成常用 0.5–0.8（0.7 较均衡），数值越高越发散；工具调用、结构化输出需要更稳定时建议调低（如 0.2–0.4）。"
-          >
-            <InputNumber min={0} max={2} step={0.1} style={{ width: 180 }} />
-          </Form.Item>
-          <Space wrap>
-            <Button type="primary" htmlType="submit" loading={saving}>
-              保存配置
-            </Button>
-            <Button
-              icon={<SwapOutlined />}
-              loading={testing}
-              onClick={() => {
-                void test();
-              }}
-            >
-              测试连接
-            </Button>
-          </Space>
-        </Form>
-        {testResult !== null && (
-          <Alert
-            style={{ marginTop: 16 }}
-            type={testResult.ok ? 'success' : 'error'}
-            showIcon
-            message={testResult.ok ? '连接成功' : '连接失败'}
-            description={
-              testResult.ok && testResult.latency_ms !== undefined
-                ? `${testResult.message}（耗时 ${String(testResult.latency_ms)} ms）`
-                : testResult.message
-            }
-          />
-        )}
-      </Card>
-
-      <Card
-        size="small"
-        title="AI 助手系统提示词（数据库配置 · 保存后立即生效）"
-        extra={
-          <Space wrap>
-            <Button size="small" onClick={resetAssistantDefaults} disabled={assistantSettings === null}>
-              恢复默认
-            </Button>
-            <Button size="small" type="primary" loading={savingAssistant} onClick={() => void saveAssistant()}>
-              保存系统提示词
-            </Button>
-          </Space>
-        }
-      >
-        <Form<AssistantPromptForm> form={assistantForm} layout="vertical">
-          <Form.Item
-            label="全局系统提示词"
-            name="system_prompt"
-            rules={[{ required: true, whitespace: true, message: '全局系统提示词不能为空' }]}
-            extra="所有 AI 对话都会附加这段说明，用于设定助手角色、字段语义（user_prompt 必须完整自包含）和工具使用规则；默认文案已包含变量默认值语法 {{变量名 | default(默认值)}} 说明。"
-          >
-            <Input.TextArea rows={8} placeholder="输入 AI 管理助手的全局系统提示词" />
-          </Form.Item>
-          <Form.Item
-            label="提示词定向对话附加规则"
-            name="bound_prompt_template"
-            extra="仅在绑定某条提示词的对话中追加；支持 {{prompt_id}} 与 {{prompt_title}} 占位符。"
-          >
-            <Input.TextArea rows={5} placeholder="输入针对单条提示词修改时的附加规则" />
-          </Form.Item>
-        </Form>
-        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          提示词保存在服务端数据库中，不再写死在程序代码里；修改保存后对后续对话立即生效，已有历史消息不会改写。
-        </Typography.Text>
       </Card>
     </Flex>
   );
@@ -858,7 +563,7 @@ export function TokensPanel({ onUnauthorized }: { onUnauthorized: () => void }) 
             <Select
               size="small"
               value={token.scope}
-              style={{ width: 78 }}
+              style={{ width: 88 }}
               options={[
                 { value: 'read', label: '只读' },
                 { value: 'write', label: '读写' },
@@ -947,7 +652,7 @@ export function TokensPanel({ onUnauthorized }: { onUnauthorized: () => void }) 
       <Card
         size="small"
         title={`令牌列表（${String(tokens.length)}）`}
-        extra={<Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void load()} />}
+        extra={<Button size="small" icon={<ReloadOutlined />} loading={loading} onClick={() => void load()} aria-label="刷新" title="刷新" />}
       >
         <Spin spinning={loading}>
           <Table

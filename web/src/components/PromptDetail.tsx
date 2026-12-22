@@ -6,12 +6,14 @@ import {
   DownloadOutlined,
   EditOutlined,
   ExpandOutlined,
+  FolderOutlined,
   HistoryOutlined,
   RobotOutlined,
 } from '@ant-design/icons';
-import { App as AntdApp, Button, Drawer, Flex, Modal, Popconfirm, Segmented, Select, Space, Switch, Tag, Tooltip, TreeSelect, Typography, theme } from 'antd';
-import { Suspense, useRef, useState } from 'react';
-import { buildFolderTree, formatDateTime, hasVariables } from '../pure';
+import { App as AntdApp, Button, Drawer, Flex, Modal, Popconfirm, Segmented, Select, Tag, Tooltip, TreeSelect, Typography, theme } from 'antd';
+import { Suspense, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { buildFolderTree, extractVariablesLocal, formatDateTime, hasVariables } from '../pure';
 import type { Folder, Prompt, Tag as PromptTag } from '../types';
 import { LazyMarkdownPreview, LazyVersionPanel } from '../lazy';
 import { writeClipboard } from '../clipboard';
@@ -56,7 +58,7 @@ export interface PromptDetailPanelProps {
 /**
  * 详情面内容（FR-41b ② / FR-41e ①②③ / FR-46 / AC-33c、AC-36、AC-46）：
  * - 标题 + **标题下备注行（FR-69）** + **元信息行（FR-78：文件夹下拉可改 + 标签胶囊可增删）**；
- * - 正文区：字段切换（**FR-79：只剩 用户提示词 / 系统提示词 两个页签**）+ **渲染预览 / 源码** 双模式 + **显示纯文本** + 全屏；
+ * - 正文区：字段切换（**FR-79：只剩 用户提示词 / 系统提示词 两个页签**）+ **渲染预览 / 源码** 双模式 + 全屏；
  * - 版本历史（含 diff / 回滚）同屏；**FR-80：不再渲染变量区块**（能力保留在编辑器与 VarsDialog）；
  * - **底部固定操作条**（`pm-detail-actions`）：复制提示词（主按钮）· 版本历史 · 删除（危险色 + 二次确认）。
  *
@@ -82,9 +84,27 @@ export function PromptDetailPanel({
   const { token } = theme.useToken();
   const { message } = AntdApp.useApp();
   const [sourceMode, setSourceMode] = useState(false);
-  const [plain, setPlain] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const versionsRef = useRef<HTMLDivElement | null>(null);
+
+  // 全屏预览时锁住页面滚动，并支持 Esc 退出；退出/卸载时恢复
+  useEffect(() => {
+    if (!fullscreen) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setFullscreen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.body.style.overflow = previous;
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [fullscreen]);
 
   const fieldText = prompt.user_prompt;
 
@@ -98,90 +118,124 @@ export function PromptDetailPanel({
   /** FR-78：文件夹下拉的选项 —— 「未归类」(value 0) + 全部文件夹树（同编辑器用的 buildFolderTree）。 */
   const folderTreeData = [{ value: 0, title: '未归类', key: 0, children: [] }, ...buildFolderTree(folders)];
 
-  return (
+  const folderName =
+    prompt.folder_id === null ? '未归类' : (folders.find((folder) => folder.id === prompt.folder_id)?.name ?? '未归类');
+  const variableCount = extractVariablesLocal(prompt.user_prompt).length;
+
+  if (fullscreen) {
+    // 全屏仅做只读预览：标题 + 渲染后的正文，不渲染任何操作/元信息/版本模块
+    return createPortal(
+      <div
+        className="pm-preview-fullscreen"
+        data-testid="pm-preview-fullscreen"
+        role="dialog"
+        aria-modal="true"
+        aria-label="全屏预览"
+      >
+        <button
+          type="button"
+          className="pm-preview-close"
+          onClick={() => setFullscreen(false)}
+          aria-label="退出全屏"
+          title="退出全屏（Esc）"
+          data-testid="pm-detail-fullscreen"
+        >
+          <CloseOutlined />
+        </button>
+        <div className="pm-preview-sheet">
+          <Typography.Title level={1} className="pm-preview-title">
+            {prompt.title === '' ? '(无标题)' : prompt.title}
+          </Typography.Title>
+          <div className="pm-preview-content">
+            <Suspense fallback={<LazyFallback label="正在加载预览…" />}>
+              <LazyMarkdownPreview fields={[{ key: 'user_prompt', label: '用户提示词', text: fieldText }]} />
+            </Suspense>
+          </div>
+        </div>
+      </div>,
+      document.body,
+    );
+  }
+
+  const panel = (
     <Flex
       vertical
-      gap={16}
+      gap={14}
       data-testid="pm-detail"
-      className={fullscreen ? 'pm-detail-fullscreen' : undefined}
-      style={fullscreen ? { padding: 20 } : undefined}
+      className="pm-detail-panel"
     >
-      {/* FR-69：标题行 + 其下紧跟一行备注（纯文本 / 13px 次级灰 / 最多 2 行省略 + title 全文；空备注不占位） */}
-      <Flex vertical gap={4} data-testid="pm-detail-head">
-      <Flex align="center" gap={8} wrap>
-        <FavoriteStar prompt={prompt} testid={`pm-fav-detail-${String(prompt.id)}`} onToggle={onToggleFavorite} />
-        <Typography.Title
-          level={4}
-          data-testid="pm-detail-title"
-          style={{ margin: 0, fontSize: 18, letterSpacing: '-0.015em' }}
-        >
-          {prompt.title === '' ? '(无标题)' : prompt.title}
-        </Typography.Title>
-        <Typography.Text style={{ fontSize: 12, color: token.colorTextTertiary }}>
+      <div className="pm-detail-topline">
+        <div className="pm-detail-crumb">
+          提示词库 <span>/</span> <b>{folderName}</b>
+        </div>
+        <span className="pm-detail-version-pill pm-mono">
           v{prompt.version_no} · 更新于 {formatDateTime(prompt.updated_at)}
-        </Typography.Text>
-        <Space size={8} style={{ marginLeft: 'auto' }}>
-          <Button
-            size="small"
-            icon={<RobotOutlined />}
-            onClick={() => onAiEdit(prompt)}
-            data-testid="pm-detail-ai"
-            type="primary"
-            ghost
+        </span>
+      </div>
+
+      <div data-testid="pm-detail-head" className="pm-detail-head">
+        <div className="pm-detail-title-row">
+          <Typography.Title level={4} data-testid="pm-detail-title" className="pm-detail-title" style={{ margin: 0 }}>
+            {prompt.title === '' ? '(无标题)' : prompt.title}
+          </Typography.Title>
+          <div className="pm-detail-extra-actions">
+            <FavoriteStar prompt={prompt} testid={`pm-fav-detail-${String(prompt.id)}`} onToggle={onToggleFavorite} />
+            <Tooltip title="版本历史">
+              <Button
+                type="text"
+                size="small"
+                className="pm-detail-icon-btn"
+                icon={<HistoryOutlined />}
+                aria-label="版本历史"
+                data-testid="pm-detail-version-jump"
+                onClick={() => versionsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+              />
+            </Tooltip>
+          </div>
+        </div>
+
+        {prompt.notes.trim() !== '' && (
+          <Typography.Paragraph
+            data-testid="pm-detail-notes"
+            title={prompt.notes}
+            className="pm-detail-notes"
+            style={{ color: token.colorTextSecondary }}
           >
-            AI 修改
-          </Button>
-          <Button size="small" icon={<EditOutlined />} onClick={() => onEdit(prompt)} data-testid="pm-detail-edit">
-            去编辑
-          </Button>
-        </Space>
-      </Flex>
+            {prompt.notes}
+          </Typography.Paragraph>
+        )}
+      </div>
 
-      {prompt.notes.trim() !== '' && (
-        <Typography.Paragraph
-          data-testid="pm-detail-notes"
-          title={prompt.notes}
-          className="pm-detail-notes"
-          style={{ color: token.colorTextSecondary }}
-        >
-          {prompt.notes}
-        </Typography.Paragraph>
-      )}
-      </Flex>
-
-      {/* FR-78：元信息行 —— 位置在**备注行之下、字段页签之上**（排版参考 PromptHub：小字号、次级色、不抢重心）；
-          文件夹下拉可改（含「未归类」）、标签以 `#` 前缀胶囊显示且每个带 ✕、另有「添加标签」入口；
-          改完立即生效（PUT 落库）并给出反馈，与编辑器 / 卡片 / 表格同源。
-          FR-83 ①：间距做成**层级对称** —— 与备注行拉开（父容器 gap 16 + marginTop 4 = 20px，≥12px），
-          且不大于与字段页签行的间距（gap 16 + marginBottom 8 = 24px），读起来是"独立的一行"而非备注的第二行。
-          FR-83 ④：minWidth:0 + wrap —— 长文件夹名 / 多标签时换行，不把「+ 添加标签」顶出面板。 */}
       <Flex
         data-testid="pm-detail-meta"
         className="pm-detail-meta"
         align="center"
-        gap={10}
+        gap={6}
         wrap
-        style={{ fontSize: 12.5, color: token.colorTextSecondary, marginTop: 4, marginBottom: 8, minWidth: 0 }}
+        style={{ fontSize: 12, color: token.colorTextSecondary, minWidth: 0 }}
       >
-        <TreeSelect
-          data-testid="pm-detail-folder"
-          aria-label="文件夹"
-          size="small"
-          value={prompt.folder_id ?? 0}
-          onChange={(value) => onMetaChange(prompt, { folder_id: Number(value) === 0 ? null : Number(value) })}
-          treeData={folderTreeData}
-          treeDefaultExpandAll
-          showSearch
-          treeNodeFilterProp="title"
-          popupMatchSelectWidth={220}
-          style={{ minWidth: 140, maxWidth: 220, flex: '0 1 auto' }}
-        />
-        <Flex align="center" gap={4} wrap style={{ minWidth: 0, flex: '1 1 auto' }}>
+        <span className="pm-detail-folder-wrap">
+          <TreeSelect
+            data-testid="pm-detail-folder"
+            aria-label="文件夹"
+            size="small"
+            variant="borderless"
+            prefix={<FolderOutlined />}
+            value={prompt.folder_id ?? 0}
+            onChange={(value) => onMetaChange(prompt, { folder_id: Number(value) === 0 ? null : Number(value) })}
+            treeData={folderTreeData}
+            treeDefaultExpandAll
+            showSearch
+            treeNodeFilterProp="title"
+            popupMatchSelectWidth={220}
+            className="pm-detail-folder-select"
+          />
+        </span>
+        <Flex align="center" gap={5} wrap style={{ minWidth: 0, flex: '1 1 auto' }}>
           {prompt.tags.map((tag) => (
             <Tag
               key={tag}
               data-testid="pm-detail-tag"
-              /* FR-83 ⑤：与左栏「胶囊云」同一套 chip 视觉（样式在 app.css 的 .pm-detail-meta .ant-tag.pm-tag-chip） */
               className="pm-tag-chip pm-detail-tag"
               closable
               closeIcon={<CloseOutlined data-testid="pm-detail-tag-remove" />}
@@ -197,11 +251,14 @@ export function PromptDetailPanel({
             data-testid="pm-detail-tag-add"
             aria-label="添加标签"
             size="small"
+            variant="borderless"
             mode="tags"
             value={[]}
             placeholder="+ 添加标签"
-            style={{ minWidth: 110, flex: '0 0 auto' }}
-            options={tags.map((tag) => ({ value: tag.name, label: tag.name }))}
+            suffixIcon={null}
+            className="pm-detail-tag-add"
+            style={{ minWidth: 92, flex: '0 0 auto' }}
+            options={tags.map((tag) => ({ value: tag.name, label: `#${tag.name}` }))}
             onChange={(values: string[]) => {
               const next = [...prompt.tags];
               for (const value of values) if (!next.includes(value)) next.push(value);
@@ -211,10 +268,8 @@ export function PromptDetailPanel({
         </Flex>
       </Flex>
 
-      {/* 正文阅读区：字段 / 模式 / 纯文本 / 全屏 */}
       <div>
-        {/* AC-66 ③ 的测量锚点：`pm-detail-fields` = 页签行，`pm-detail-body` = 正文区 */}
-        <Flex data-testid="pm-detail-fields" align="center" gap={8} wrap style={{ marginBottom: 8 }}>
+        <Flex data-testid="pm-detail-fields" className="pm-detail-toolbar" align="center" gap={8} wrap>
           <Segmented
             size="small"
             value={sourceMode ? 'source' : 'render'}
@@ -224,10 +279,6 @@ export function PromptDetailPanel({
               { value: 'source', label: '源码' },
             ]}
           />
-          <Space size={6}>
-            <Switch size="small" data-testid="pm-detail-plain" checked={plain} onChange={setPlain} />
-            <Typography.Text style={{ fontSize: 12, color: token.colorTextSecondary }}>显示纯文本</Typography.Text>
-          </Space>
           {!isMobile && (
             <Button
               size="small"
@@ -248,53 +299,42 @@ export function PromptDetailPanel({
           >
             复制源码
           </Button>
+          <span className="pm-detail-var-count">
+            {variableCount} 个变量 · {prompt.user_prompt.length} 字
+          </span>
         </Flex>
 
-        <div data-testid="pm-detail-body">
-        {/* FR-68：备注 = 纯文本（详情面由标题下的 `pm-detail-notes` 承担，FR-79 起不再有「备注」页签）；
-            正文区只处理用户 / 系统提示词，`源码 / 显示纯文本` 时按原样文本显示（不请求 /api/render/markdown）。 */}
-        {sourceMode || plain ? (
-          <pre
-            className="pm-mono"
-            data-testid="pm-detail-text"
-            style={{
-              margin: 0,
-              padding: 12,
-              maxHeight: fullscreen ? '52vh' : 260,
-              overflow: 'auto',
-              whiteSpace: 'pre-wrap',
-              wordBreak: 'break-word',
-              borderRadius: token.borderRadius,
-              border: `1px solid ${token.colorBorderSecondary}`,
-              background: token.colorFillQuaternary,
-              fontSize: 12.5,
-            }}
-          >
-            {fieldText === '' ? '（这个字段是空的）' : fieldText}
-          </pre>
-        ) : (
-          <Suspense fallback={<LazyFallback label="正在加载预览…" />}>
-            <LazyMarkdownPreview fields={[{ key: 'user_prompt', label: '用户提示词', text: fieldText }]} />
-          </Suspense>
-        )}
+        <div data-testid="pm-detail-body" className="pm-detail-body-surface">
+          {sourceMode ? (
+            <pre
+              className="pm-mono pm-detail-source-pre"
+              data-testid="pm-detail-text"
+              style={{
+                margin: 0,
+                maxHeight: fullscreen ? '52vh' : 280,
+                overflow: 'auto',
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+              }}
+            >
+              {fieldText === '' ? '（这个字段是空的）' : fieldText}
+            </pre>
+          ) : (
+            <Suspense fallback={<LazyFallback label="正在加载预览…" />}>
+              <LazyMarkdownPreview fields={[{ key: 'user_prompt', label: '用户提示词', text: fieldText }]} />
+            </Suspense>
+          )}
         </div>
       </div>
 
-      {/* FR-80：详情面**不再渲染变量区块**（能力保留在编辑器右栏与复制时的 VarsDialog）。 */}
-      <div ref={versionsRef}>
-        <Typography.Text style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 8 }}>
-          版本历史
-        </Typography.Text>
+      <div ref={versionsRef} className="pm-detail-versions">
+        <div className="pm-versions-head">
+          <h4>版本历史</h4>
+          <span>保留最近 10 个版本</span>
+        </div>
         <Suspense fallback={<LazyFallback label="正在加载版本…" />}>
           <LazyVersionPanel
             promptId={prompt.id}
-            /**
-             * FR-102：**以 `prompt.version_no` 作为唯一刷新信号**。
-             * 它天然覆盖三条"版本真的变了"的路径：编辑保存后回详情（`editing` 就是保存接口的返回值）、
-             * 回滚（父级 `onReload` 重新取回这条 prompt）、移动端详情抽屉重拉；
-             * 而"切换 用户/系统 提示词、切 源码/预览"等无关操作**不会**改变它 ⇒ 不产生多余请求（AC-104 ⑥）。
-             * ⚠️ 之前的实现是内部 state，**只在回滚回调里自增** ⇒ 编辑保存这条路径永远不刷新版本列表（本 bug）。
-             */
             refreshKey={prompt.version_no}
             onRollbackDone={() => onReload(prompt)}
             onUnauthorized={onUnauthorized}
@@ -302,22 +342,7 @@ export function PromptDetailPanel({
         </Suspense>
       </div>
 
-      {/* 底部固定操作条（AC-33c） */}
-      <Flex
-        data-testid="pm-detail-actions"
-        align="center"
-        gap={8}
-        wrap
-        style={{
-          position: 'sticky',
-          bottom: 0,
-          marginTop: 4,
-          paddingTop: 10,
-          paddingBottom: 6,
-          background: token.colorBgContainer,
-          borderTop: `1px solid ${token.colorBorderSecondary}`,
-        }}
-      >
+      <Flex data-testid="pm-detail-actions" className="pm-detail-actions" align="center" gap={8} wrap>
         <Button
           type="primary"
           icon={<CopyOutlined />}
@@ -327,6 +352,13 @@ export function PromptDetailPanel({
         >
           复制提示词
         </Button>
+        <Button icon={<RobotOutlined />} onClick={() => onAiEdit(prompt)} data-testid="pm-detail-ai" className="pm-btn-outline">
+          AI 修改
+        </Button>
+        <Button icon={<EditOutlined />} onClick={() => onEdit(prompt)} data-testid="pm-detail-edit" className="pm-btn-outline">
+          去编辑
+        </Button>
+        <span className="pm-actions-spacer" />
         <Tooltip
           title={
             hasVariables(prompt.user_prompt)
@@ -334,17 +366,10 @@ export function PromptDetailPanel({
               : '导出为 Markdown 文件（正文原文）'
           }
         >
-          <Button icon={<DownloadOutlined />} onClick={() => onExport(prompt)} data-testid="pm-detail-export">
-            {hasVariables(prompt.user_prompt) ? '填值后导出 .md' : '导出 .md'}
+          <Button type="text" icon={<DownloadOutlined />} onClick={() => onExport(prompt)} data-testid="pm-detail-export">
+            {hasVariables(prompt.user_prompt) ? '填值 / 导出 .md' : '导出 .md'}
           </Button>
         </Tooltip>
-        <Button
-          icon={<HistoryOutlined />}
-          onClick={() => versionsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-          data-testid="pm-detail-version-jump"
-        >
-          版本历史
-        </Button>
         <Popconfirm
           title="删除这条 prompt？"
           description="删除后版本历史一并移除，不可恢复。"
@@ -352,13 +377,15 @@ export function PromptDetailPanel({
           cancelText="取消"
           onConfirm={() => onDelete(prompt)}
         >
-          <Button danger icon={<DeleteOutlined />} data-testid="pm-detail-delete">
+          <Button type="text" danger icon={<DeleteOutlined />} data-testid="pm-detail-delete">
             删除
           </Button>
         </Popconfirm>
       </Flex>
     </Flex>
   );
+
+  return panel;
 }
 
 interface PromptDetailProps extends Omit<PromptDetailPanelProps, 'prompt' | 'isMobile'> {

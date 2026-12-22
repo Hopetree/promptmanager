@@ -1,5 +1,5 @@
 import { App as AntdApp, Button, Card, Drawer, Flex, Grid, Input, Layout, List, Typography, theme } from 'antd';
-import { ArrowLeftOutlined, StarFilled, StarOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, SearchOutlined, StarFilled, StarOutlined } from '@ant-design/icons';
 import type { CSSProperties } from 'react';
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { api, ApiError, describeError } from '../api';
@@ -23,6 +23,7 @@ interface WorkspaceProps {
   onSignedOut: () => void;
   /** 打开独立管理后台（`/admin`） */
   onOpenAdmin: () => void;
+  username?: string;
 }
 
 const PAGE_SIZE = 20;
@@ -71,9 +72,9 @@ function writePref(key: string, value: string): void {
  * 工作区（FR-43 / D-21 / FR-46 / FR-48）：**只有一个主界面**——使用优先的三档视图（分栏 / 表格 / 卡片）。
  * 管理动作（编辑 / 删除）落在表格行内与分栏右栏的详情面里（D-22），编辑页自身也有删除；
  * 管理类内容在独立管理后台（`/admin`），主工作区只保留使用相关操作。
- * 编辑器为三栏常驻（左列表 / 中表单 / 右预览·变量·版本，FR-56 顺序）；全屏由 `editorFullscreen` 控制（FR-62）。
+ * 编辑器为三栏常驻（左列表 / 中表单 / 右预览·变量·版本，FR-56 顺序）。
  */
-export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpenAdmin }: WorkspaceProps) {
+export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpenAdmin, username }: WorkspaceProps) {
   const { message } = AntdApp.useApp();
   const { token } = theme.useToken();
   const screens = Grid.useBreakpoint();
@@ -130,7 +131,6 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
   const [detail, setDetail] = useState<Prompt | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   /** FR-62：编辑器全屏（状态放在这里，Esc 与外壳隐藏才能统一处理） */
-  const [editorFullscreen, setEditorFullscreen] = useState(false);
   const [siderOpen, setSiderOpen] = useState(false);
   /** AI 助手对话抽屉：aiPrompt 非空 = 针对该提示词的修改对话 */
   const [aiOpen, setAiOpen] = useState(false);
@@ -334,7 +334,10 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
   useEffect(() => {
     const header = document.querySelector<HTMLElement>('.pm-shell-header');
     if (header === null) return undefined;
-    const update = (): void => setHeaderHeight(Math.round(header.getBoundingClientRect().height));
+    const update = (): void => {
+      const rect = header.getBoundingClientRect();
+      setHeaderHeight(Math.max(56, Math.round(rect.bottom)));
+    };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(header);
@@ -346,7 +349,6 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
     setIsNew(false);
     setEditing(null);
     setEditorOpen(false);
-    setEditorFullscreen(false);
     resetGuard();
     setView('list');
   }, [resetGuard]);
@@ -380,7 +382,6 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
   const backToDetail = useCallback((): void => {
     const target = editing;
     setEditorOpen(false);
-    setEditorFullscreen(false);
     resetGuard();
     setView('list');
     if (target === null || target.id === 0) return;
@@ -418,7 +419,6 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
     setIsNew(false);
     setEditing(null);
     setEditorOpen(false);
-    setEditorFullscreen(false);
     resetGuard();
     setView('list');
     window.scrollTo({ top: 0, behavior: 'auto' });
@@ -609,11 +609,6 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
       if (discardOpen) return;
 
       if (event.key === 'Escape') {
-        // 全屏时 Esc 只退全屏，不关编辑器、不丢未保存内容。
-        if (editorFullscreen) {
-          setEditorFullscreen(false);
-          return;
-        }
         if (detail !== null) {
           setDetail(null);
           return;
@@ -669,7 +664,6 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
     copier,
     detail,
     discardOpen,
-    editorFullscreen,
     editorOpen,
     focusSearch,
     isMobile,
@@ -699,18 +693,22 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
             onClick={() => requestLeave(closeEditor)}
             aria-label="返回列表"
           />
-          <Typography.Text style={{ fontSize: 12, fontWeight: 600 }}>Prompt 列表</Typography.Text>
+          <Typography.Text style={{ fontSize: 12, fontWeight: 600 }}>提示词列表</Typography.Text>
         </Flex>
       }
       styles={{ body: { padding: 8 } }}
     >
-      <Input.Search
+      <Input
         size="small"
         allowClear
         defaultValue={filters.q}
-        placeholder="搜索"
+        prefix={<SearchOutlined />}
+        placeholder="搜索提示词…"
         style={{ marginBottom: 8 }}
-        onSearch={(value) => applyFilters({ q: value })}
+        onPressEnter={(event) => applyFilters({ q: event.currentTarget.value })}
+        onChange={(event) => {
+          if (event.target.value === '') applyFilters({ q: '' });
+        }}
       />
       <List
         size="small"
@@ -722,11 +720,13 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
               if (prompt.id === editing?.id && !isNew) return;
               requestLeave(() => void openEditor(prompt.id));
             }}
+            className={
+              prompt.id === editing?.id && !isNew ? 'pm-editor-list-item is-active' : 'pm-editor-list-item'
+            }
             style={{
               cursor: 'pointer',
               padding: '8px 6px',
-              borderRadius: 6,
-              background: prompt.id === editing?.id ? token.controlItemBgActive : undefined,
+              borderRadius: 10,
             }}
           >
             <Flex vertical gap={2} style={{ width: '100%', minWidth: 0 }}>
@@ -764,6 +764,9 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
       onChanged={refresh}
       onUnauthorized={handleUnauthorized}
       onReorderFolders={(parentId, ids) => void reorderFolders(parentId, ids)}
+      favoriteOnly={filters.favorite}
+      favoriteCount={data?.library_counts?.favorites ?? 0}
+      onToggleFavorite={() => applyFilters({ favorite: !filters.favorite })}
     />
   );
 
@@ -801,25 +804,23 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
           onCopyText={(text, label) => void copier.copyText(text, label)}
           onAiEdit={openAIForPrompt}
           onUnauthorized={handleUnauthorized}
-          fullscreen={editorFullscreen}
-          onToggleFullscreen={() => setEditorFullscreen((value) => !value)}
         />
       </Suspense>
     );
 
   return (
-    <Layout style={{ minHeight: '100vh' }}>
+    <Layout className="pm-workspace-shell" style={{ minHeight: '100vh', background: 'transparent' }}>
       <AppHeader
         themeMode={themeMode}
         onCycleTheme={onCycleTheme}
         isMobile={isMobile}
         showFilters={isMobile || isNarrow}
         onOpenFilters={() => setSiderOpen(true)}
-        onCreate={() => requestLeave(createPrompt)}
         onOpenAdmin={() => requestLeave(onOpenAdmin)}
         onOpenAI={openAIGeneral}
         onLogout={() => requestLeave(logout)}
         onGoHome={() => requestLeave(goHome)}
+        username={username}
       />
 
       {/*
@@ -827,14 +828,31 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
         这样全屏时 `pm-sidebar` / `pm-split-list` 仍在 DOM 里，可由 CSS 隐藏 ⇒ `offsetParent === null`（AC-62 ②）；
         退出全屏后三者自然恢复（AC-62 ④）。
       */}
-      <Layout hasSider={!isMobile && !isNarrow} style={{ background: 'transparent' }}>
+      <Layout hasSider={!isMobile && !isNarrow} className="pm-workspace-body" style={{ background: 'transparent' }}>
         {!isMobile && !isNarrow && (
-          <Layout.Sider width={248} style={{ background: 'transparent', padding: '16px 0 0 16px' }}>
-            <div style={{ position: 'sticky', top: 16 }}>{sidebar()}</div>
+          <Layout.Sider width={228} className="pm-workspace-sider" style={{ background: 'transparent', padding: 0 }}>
+            <div className="pm-sidebar-sticky">
+              <SidebarPanel
+                folders={folders}
+                folderCounts={folderCounts}
+                tags={tags}
+                selectedFolderId={filters.folderId}
+                selectedTag={filters.tag}
+                onSelectFolder={(id) => applyFilters({ folderId: id })}
+                onSelectTag={(name) => applyFilters({ tag: name })}
+                onChanged={refresh}
+                onUnauthorized={handleUnauthorized}
+                onReorderFolders={(parentId, ids) => void reorderFolders(parentId, ids)}
+                favoriteOnly={filters.favorite}
+                favoriteCount={data?.library_counts?.favorites ?? 0}
+                onToggleFavorite={() => applyFilters({ favorite: !filters.favorite })}
+              />
+            </div>
           </Layout.Sider>
         )}
-        <Layout.Content style={{ padding: 16, width: '100%', minWidth: 0 }} aria-label="拿来就用">
+        <Layout.Content className="pm-workspace-content" aria-label="拿来就用">
           <UseView
+            onCreate={() => requestLeave(createPrompt)}
             data={data}
             loading={loading}
             error={listError}
@@ -902,14 +920,12 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
 
       {isMobile && (
         <Drawer
+          rootClassName="pm-drawer"
           open={editorOpen}
           placement="right"
           width="100%"
           onClose={() => requestLeave(closeEditor)}
-          /* FR-62：全屏时 Esc 归"退出全屏"管，抽屉不得抢走 Esc 去关编辑器 */
-          keyboard={!editorFullscreen}
-          closable={!editorFullscreen}
-          styles={{ body: { padding: editorFullscreen ? 0 : 12 } }}
+          styles={{ body: { padding: 12 } }}
           title={isNew ? '新建 prompt' : '编辑'}
         >
           {editorNode}
@@ -922,7 +938,8 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
         placement="left"
         width={300}
         title="筛选"
-        styles={{ body: { padding: 8 } }}
+        rootClassName="pm-drawer"
+        styles={{ body: { padding: 12, background: 'transparent' } }}
       >
         {sidebar()}
       </Drawer>
@@ -930,6 +947,7 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
 
       {/* AI 助手对话抽屉（通用 / 针对某条提示词的修改对话） */}
       <Drawer
+        rootClassName="pm-drawer pm-ai-drawer"
         open={aiOpen}
         onClose={() => setAiOpen(false)}
         placement="right"
@@ -941,13 +959,15 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
         }
         destroyOnHidden
         styles={{
+          header: { display: 'none' },
           body: {
-            padding: 12,
+            padding: 0,
             display: 'flex',
             flexDirection: 'column',
             flex: '1 1 auto',
             minHeight: 0,
             overflow: 'hidden',
+            background: 'var(--pm-surface-1)',
           },
         }}
       >
@@ -961,6 +981,7 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
                 setAiOpen(false);
                 requestLeave(onOpenAdmin);
               }}
+              onClose={() => setAiOpen(false)}
               {...(aiPrompt === null
                 ? {}
                 : { promptId: aiPrompt.id, promptTitle: aiPrompt.title })}
@@ -1020,6 +1041,7 @@ export default function Workspace({ themeMode, onCycleTheme, onSignedOut, onOpen
             mode={copier.varsIntent ?? 'copy'}
             onCancel={copier.closeVars}
             onConfirm={(prompt, values) => void copier.confirmVars(prompt, values)}
+            onExportWithValues={(prompt, values) => void copier.exportVars(prompt, values)}
             onRememberChange={(prompt, remember) => void setRememberVariables(prompt, remember)}
             onExportSource={() => {
               const target = copier.varsPrompt;

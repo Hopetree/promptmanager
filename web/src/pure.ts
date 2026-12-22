@@ -146,7 +146,7 @@ export function analyzeImportFile(text: string): ImportAnalysis {
   }
   const file = parsed as ImportFileShape;
   if (file.app !== SUPPORTED_EXPORT_FILE.app) {
-    return { ok: false, error: `不是 PromptManager 的导出文件（app=${String(file.app)}）` };
+    return { ok: false, error: `不是 PromptM 的导出文件（app=${String(file.app)}）` };
   }
   if (
     typeof file.schema_version !== 'number' ||
@@ -471,6 +471,8 @@ export function promptExcerpt(text: string, maxLength = 160): string {
     .replace(/^\s{0,3}[-*+]\s+/gm, '· ')
     .replace(/\*\*([^*]*)\*\*/g, '$1')
     .replace(/[*_>]/g, '')
+    // 与 Lumen 列表摘要一致：{{变量 | default(...)}} 只展示变量名，避免摘要里出现模板语法
+    .replace(/\{\{\s*([^}|]+?)\s*(\|[^}]*)?\}\}/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
   if (flat.length <= maxLength) return flat;

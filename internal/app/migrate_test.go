@@ -76,8 +76,8 @@ func assertMigratedToLatest(t *testing.T, dir string, db *sql.DB) {
 	if err := db.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&maxV); err != nil {
 		t.Fatal(err)
 	}
-	if maxV != 19 {
-		t.Fatalf("max migration version = %d, want 19", maxV)
+	if maxV != 22 {
+		t.Fatalf("max migration version = %d, want 22", maxV)
 	}
 	files, err := loadMigrationFiles()
 	if err != nil {
@@ -103,7 +103,7 @@ func assertMigratedToLatest(t *testing.T, dir string, db *sql.DB) {
 		}
 	}
 	// 关键结构与兼容列。
-	for _, table := range []string{"llm_config", "llm_conversations", "llm_messages", "llm_pending_actions", "ai_assistant_settings"} {
+	for _, table := range []string{"llm_config", "llm_models", "llm_channels", "llm_temperature_settings", "llm_conversations", "llm_messages", "llm_pending_actions", "ai_assistant_settings"} {
 		var n int
 		if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&n); err != nil || n != 1 {
 			t.Fatalf("missing table %s (err=%v count=%d)", table, err, n)
@@ -114,6 +114,9 @@ func assertMigratedToLatest(t *testing.T, dir string, db *sql.DB) {
 	}
 	if !queryHasColumn(db, "ai_assistant_settings", "conversation_retention_days") {
 		t.Fatal("ai_assistant_settings retention column missing")
+	}
+	if !queryHasColumn(db, "llm_models", "temperature_custom") {
+		t.Fatal("llm_models.temperature_custom column missing")
 	}
 	if !queryHasColumn(db, "prompts", "remember_variables") {
 		t.Fatal("legacy Node prompts.remember_variables column missing")
@@ -161,7 +164,7 @@ func TestMigrationFreshAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fresh migrate: %v", err)
 	}
-	if a.schemaV != 19 {
+	if a.schemaV != 22 {
 		t.Fatalf("schemaV = %d", a.schemaV)
 	}
 	assertMigratedToLatest(t, dir, a.db)
@@ -171,13 +174,13 @@ func TestMigrationFreshAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second start migrate: %v", err)
 	}
-	if a2.schemaV != 19 {
+	if a2.schemaV != 22 {
 		t.Fatalf("second schemaV = %d", a2.schemaV)
 	}
 	var count int
 	_ = a2.db.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&count)
-	if count != 19 {
-		t.Fatalf("migration rows count = %d, want 19", count)
+	if count != 22 {
+		t.Fatalf("migration rows count = %d, want 22", count)
 	}
 	_ = a2.Close()
 }
