@@ -48,7 +48,7 @@ docker run -d --name promptmanager --restart unless-stopped \
 # 首次设置管理员口令（只从 stdin 进库，不进环境变量、不进镜像）
 printf '%s\n' '你的强口令' | docker exec -i promptmanager /app/promptmanager user set-password --username admin
 
-curl -s http://127.0.0.1:8767/healthz   # {"status":"ok","version":"2.5.1"}
+curl -s http://127.0.0.1:8767/healthz   # {"status":"ok","version":"2.5.2-beta.1"}
 ```
 
 打开 `http://127.0.0.1:8767` 即可使用。`latest` 跟随最新正式发布版本，如需固定版本可改用对应版本 tag。数据与日志挂载在宿主机 `/data/promptmanager`、`/var/log/promptmanager/app`（容器内以 uid `65532` 运行，挂载目录需归属该用户）。使用 Compose 时只需把服务镜像设为 `image: hopetree/promptmanager:latest`，环境变量与挂载参数可参考仓库中的 `docker-compose.yml`。
@@ -137,7 +137,7 @@ npm run build:web      # Vite 构建并同步到 internal/webdist/files
 npm run build:server   # 生成 dist/promptmanager
 ```
 
-- 容器构建：`Dockerfile`（本地构建镜像标签 `promptmanager:2.5.1`）；systemd / 反向代理等部署模板见 [`deploy/`](deploy/README.md)
+- 容器构建：`Dockerfile`（本地构建镜像标签 `promptmanager:2.5.2-beta.1`）；systemd / 反向代理等部署模板见 [`deploy/`](deploy/README.md)
 - 开发约定与架构说明：[`AGENTS.md`](AGENTS.md)
 - 版本、tag 与发版流程：[`VERSIONING.md`](VERSIONING.md)；变更记录：[`CHANGELOG.md`](CHANGELOG.md)
 
