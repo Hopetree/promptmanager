@@ -1,6 +1,6 @@
 {
   "name": "promptmanager",
-  "version": "2.5.2-beta.1",
+  "version": "2.5.2",
   "private": true,
   "description": "轻量 Prompt 管理器：Go 单二进制 + SQLite + React/antd 前端，内置 MCP 与大模型对话管理",
   "type": "module",

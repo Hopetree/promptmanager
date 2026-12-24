@@ -79,6 +79,21 @@ const DEFAULT_BOUND_SUGGESTIONS = [
   '精简用户提示词但保留关键要求',
 ];
 
+type TempTone = 'cold' | 'cool' | 'mild' | 'warm' | 'hot' | 'over';
+
+/**
+ * 温度数值对应的色调：与温度说明中的推荐区间一致，
+ * 超出 0.0–1.0 推荐范围（含无效值）单独使用 over 色。
+ */
+function temperatureTone(value: number): TempTone {
+  if (!Number.isFinite(value) || value < 0 || value > 1) return 'over';
+  if (value <= 0.2) return 'cold';
+  if (value <= 0.4) return 'cool';
+  if (value <= 0.6) return 'mild';
+  if (value <= 0.8) return 'warm';
+  return 'hot';
+}
+
 const CODE_BLOCK_STYLE: CSSProperties = {
   margin: 0,
   padding: 8,
@@ -607,6 +622,7 @@ export default function ChatPanel({
   };
 
   const configuredSuggestions = promptId === undefined ? generalSuggestions : boundSuggestions;
+  const tempTone = temperatureTone(temperature);
   const suggestions = configuredSuggestions
     .map((item) => item.trim())
     .filter((item) => item !== '')
@@ -1037,7 +1053,7 @@ export default function ChatPanel({
                   <div className="pm-temp-popover">
                     <div className="pm-temp-popover-head">
                       <span>温度 Temperature</span>
-                      <b className="pm-mono">{temperature.toFixed(1)}</b>
+                      <b className={`pm-mono pm-temp-tone is-${tempTone}`}>{temperature.toFixed(1)}</b>
                     </div>
                     <Slider
                       min={tempSettings.min_temperature}
@@ -1052,14 +1068,23 @@ export default function ChatPanel({
                       <span>{tempSettings.max_temperature.toFixed(1)} 发散</span>
                     </div>
                     <div className="pm-temp-note">
-                      全局默认温度 {tempSettings.default_temperature.toFixed(1)}，允许范围{' '}
-                      {tempSettings.min_temperature.toFixed(1)}–{tempSettings.max_temperature.toFixed(1)}
-                      （可在「模型配置」中修改）。温度越低输出越稳定，适合工具调用与结构化输出；越高越发散。只作用于当前会话，发送消息时一并生效。
+                      <div className="pm-temp-tips">
+                        <div className="pm-temp-tip pm-temp-tone is-cold">平台调整（文件夹/标签/排序/回滚）：0.0–0.2，最稳</div>
+                        <div className="pm-temp-tip pm-temp-tone is-cool">检索读取（搜索/详情/版本对比）：0.2–0.4，稳定</div>
+                        <div className="pm-temp-tip pm-temp-tone is-mild">修改提示词（定向优化/改写）：0.5–0.7，均衡</div>
+                        <div className="pm-temp-tip pm-temp-tone is-warm">通用对话（问答/方案讨论）：0.6–0.8，自然</div>
+                        <div className="pm-temp-tip pm-temp-tone is-hot">新建提示词（生成/扩写/创意）：0.8–1.0，发散</div>
+                      </div>
+                      <div className="pm-temp-session">仅作用于当前会话，发送消息时生效</div>
                     </div>
                   </div>
                 }
               >
-                <button type="button" className="pm-temp-pill" title="调整温度">
+                <button
+                  type="button"
+                  className={`pm-temp-pill pm-temp-tone is-${tempTone}`}
+                  title={tempTone === 'over' ? '调整温度（超出推荐范围 0.0–1.0）' : '调整温度'}
+                >
                   <SlidersOutlined />
                   <span>温度 {temperature.toFixed(1)}</span>
                 </button>

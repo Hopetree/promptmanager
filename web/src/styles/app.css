@@ -2809,9 +2809,13 @@ html[data-pm-theme='dark'] .pm-login-card {
   white-space: nowrap;
   transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
-.pm-temp-pill:hover { background: var(--pm-surface-1); border-color: var(--pm-hairline); color: var(--pm-ink); }
+.pm-temp-pill:hover {
+  background: color-mix(in srgb, var(--pm-temp-color, var(--pm-ink-subtle)) 8%, transparent);
+  border-color: color-mix(in srgb, var(--pm-temp-color, var(--pm-ink-subtle)) 22%, transparent);
+  color: var(--pm-temp-color, var(--pm-ink));
+}
 .pm-temp-pill .anticon { font-size: 12px; }
-.pm-temp-popover { width: 248px; padding: 2px 2px 0; }
+.pm-temp-popover { width: 260px; padding: 2px 2px 0; }
 .pm-temp-popover-head {
   display: flex;
   align-items: center;
@@ -2822,6 +2826,7 @@ html[data-pm-theme='dark'] .pm-login-card {
   margin-bottom: 2px;
 }
 .pm-temp-popover-head b { color: var(--pm-primary); font-size: 12px; }
+.pm-temp-popover-head .pm-temp-tone { color: var(--pm-temp-color); }
 .pm-temp-scale {
   display: flex;
   justify-content: space-between;
@@ -2837,6 +2842,39 @@ html[data-pm-theme='dark'] .pm-login-card {
   line-height: 1.6;
   color: var(--pm-ink-subtle);
 }
+.pm-temp-tips { display: flex; flex-direction: column; gap: 2px; }
+.pm-temp-tip {
+  --pm-temp-color: var(--pm-ink-subtle);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  color: var(--pm-temp-color);
+  font-weight: 500;
+}
+.pm-temp-tip::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 12%, transparent);
+}
+.pm-temp-tone { color: var(--pm-temp-color); }
+.pm-temp-tone.is-cold { --pm-temp-color: #4F6D9A; }
+.pm-temp-tone.is-cool { --pm-temp-color: #3E8078; }
+.pm-temp-tone.is-mild { --pm-temp-color: #8F6B32; }
+.pm-temp-tone.is-warm { --pm-temp-color: #A05E3C; }
+.pm-temp-tone.is-hot { --pm-temp-color: #A34A5C; }
+.pm-temp-tone.is-over { --pm-temp-color: #7C5C9E; }
+html[data-pm-theme='dark'] .pm-temp-tone.is-cold { --pm-temp-color: #7C9AC9; }
+html[data-pm-theme='dark'] .pm-temp-tone.is-cool { --pm-temp-color: #67B3A7; }
+html[data-pm-theme='dark'] .pm-temp-tone.is-mild { --pm-temp-color: #C9A45E; }
+html[data-pm-theme='dark'] .pm-temp-tone.is-warm { --pm-temp-color: #D08B68; }
+html[data-pm-theme='dark'] .pm-temp-tone.is-hot { --pm-temp-color: #CE7C8B; }
+html[data-pm-theme='dark'] .pm-temp-tone.is-over { --pm-temp-color: #B497D3; }
+.pm-temp-session { margin-top: 5px; }
 
 /* ==========================================================================
    按方案 C（c-lumen.html）逐页对齐的细化样式
