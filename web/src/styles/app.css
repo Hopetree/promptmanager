@@ -1512,6 +1512,139 @@ html[data-pm-theme='dark'] .pm-protocol-badge.anthropic { color: var(--pm-violet
 .pm-diff-del { background: color-mix(in srgb, var(--pm-error) 14%, transparent); color: var(--pm-error); }
 .pm-diff-meta { color: var(--pm-ink-subtle); }
 
+/* 版本对比大弹窗（左右并排 diff） */
+.pm-side-diff {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  border: 1px solid var(--pm-hairline);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--pm-surface-2);
+}
+.pm-side-diff-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--pm-hairline);
+  background: var(--pm-surface-1);
+}
+.pm-side-diff-head-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 14px;
+}
+.pm-side-diff-head-cell + .pm-side-diff-head-cell { border-left: 1px solid var(--pm-hairline); }
+.pm-side-diff-version {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: var(--pm-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--pm-primary);
+  background: color-mix(in srgb, var(--pm-primary) 12%, transparent);
+}
+.pm-side-diff-head-cell:last-child .pm-side-diff-version {
+  color: var(--pm-success);
+  background: color-mix(in srgb, var(--pm-success) 12%, transparent);
+}
+.pm-side-diff-head-text { min-width: 0; }
+.pm-side-diff-head-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--pm-ink);
+}
+.pm-side-diff-head-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--pm-ink-subtle);
+}
+.pm-side-diff-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  font-family: var(--pm-font-mono);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+.pm-side-diff-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.pm-side-diff-cell {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  align-items: stretch;
+  min-width: 0;
+  border-left: 1px solid var(--pm-hairline);
+}
+.pm-side-diff-cell.is-left { border-left: 0; }
+.pm-side-diff-no {
+  padding: 4px 8px;
+  text-align: right;
+  user-select: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--pm-ink-subtle);
+  background: color-mix(in srgb, var(--pm-surface-1) 55%, transparent);
+  border-right: 1px solid var(--pm-hairline);
+}
+.pm-side-diff-text {
+  margin: 0;
+  padding: 4px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  color: var(--pm-ink);
+}
+.pm-side-diff-cell.is-del { background: color-mix(in srgb, var(--pm-error) 12%, transparent); }
+.pm-side-diff-cell.is-del .pm-side-diff-text { color: color-mix(in srgb, var(--pm-error) 82%, var(--pm-ink)); }
+.pm-side-diff-cell.is-del .pm-side-diff-no {
+  color: var(--pm-error);
+  background: color-mix(in srgb, var(--pm-error) 16%, transparent);
+}
+.pm-side-diff-cell.is-add { background: color-mix(in srgb, var(--pm-success) 12%, transparent); }
+.pm-side-diff-cell.is-add .pm-side-diff-text { color: color-mix(in srgb, var(--pm-success) 80%, var(--pm-ink)); }
+.pm-side-diff-cell.is-add .pm-side-diff-no {
+  color: var(--pm-success);
+  background: color-mix(in srgb, var(--pm-success) 16%, transparent);
+}
+.pm-side-diff-cell.is-empty { background: color-mix(in srgb, var(--pm-surface-1) 65%, transparent); }
+.pm-side-diff-hunk {
+  padding: 5px 12px;
+  font-family: var(--pm-font-mono);
+  font-size: 11px;
+  color: var(--pm-ink-subtle);
+  background: var(--pm-surface-3);
+  border-top: 1px solid var(--pm-hairline);
+  border-bottom: 1px solid var(--pm-hairline);
+}
+.pm-side-diff-hunk:first-child { border-top: 0; }
+.pm-side-diff-empty {
+  padding: 40px 16px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--pm-ink-subtle);
+}
+.pm-diff-modal .ant-modal-content { padding: 18px 20px; }
+.pm-diff-modal .ant-modal-body { padding: 0 !important; }
+.pm-diff-modal-loading {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .pm-kpi-value { font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
 
 .pm-copy-touch.ant-btn,

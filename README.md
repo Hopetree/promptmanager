@@ -48,7 +48,7 @@ docker run -d --name promptmanager --restart unless-stopped \
 # 首次设置管理员口令（只从 stdin 进库，不进环境变量、不进镜像）
 printf '%s\n' '你的强口令' | docker exec -i promptmanager /app/promptmanager user set-password --username admin
 
-curl -s http://127.0.0.1:8767/healthz   # {"status":"ok","version":"2.5.2"}
+curl -s http://127.0.0.1:8767/healthz   # {"status":"ok","version":"2.6.0"}
 ```
 
 打开 `http://127.0.0.1:8767` 即可使用。`latest` 跟随最新正式发布版本，如需固定版本可改用对应版本 tag。数据与日志挂载在宿主机 `/data/promptmanager`、`/var/log/promptmanager/app`（容器内以 uid `65532` 运行，挂载目录需归属该用户）。使用 Compose 时只需把服务镜像设为 `image: hopetree/promptmanager:latest`，环境变量与挂载参数可参考仓库中的 `docker-compose.yml`。
@@ -70,7 +70,7 @@ DATA_DIR=./data PORT=8767 ./dist/promptmanager serve
 
 - **工作台**：分栏 / 表格 / 卡片三种视图，文件夹树、标签、收藏、拖拽排序、批量收藏 / 移动 / 删除；中文友好的 SQLite FTS5 全文检索（trigram + 两字词 LIKE 兜底）。
 - **变量与渲染**：`{{变量名}}` 与 `{{变量名 | default(默认值)}}`；变量名仅允许 1–64 位 Unicode 字母、数字、下划线 `_` 或连字符 `-`，不能包含空格（多词用下划线，如 `{{目标_技能}}`）。默认值支持成对引号保留空白与字面 `\n` 转义；支持「记住变量值」开关、一键清空、显式空串渲染为空、缺失变量提示。
-- **版本管理**：只有标题 / 用户提示词 / 备注内容变化才生成新版本（最多保留最近 10 版），保存时填写修改备注；支持差异对比与一键回滚，收藏 / 移动 / 标签等操作不产生版本。详情与编辑器均提供「复制源码」（保留变量）和按变量渲染的 `.md` 导出。
+- **版本管理**：只有标题 / 用户提示词 / 备注内容变化才生成新版本（最多保留最近 10 版），保存时填写修改备注；支持大弹窗左右对照 diff（长文本自动换行与弹窗内滚动）与一键回滚，收藏 / 移动 / 标签等操作不产生版本。详情与编辑器均提供「复制源码」（保留变量）和按变量渲染的 `.md` 导出。
 - **AI 助手**：按「渠道 + 模型」配置（OpenAI 兼容 `/chat/completions`、Anthropic `/v1/messages`），支持全局温度与模型独立温度、连接测试、启用 / 停用；可在提示词详情或编辑器中绑定提示词开启专属对话，多会话切换；工具调用卡片默认折叠，待确认操作刷新后仍保留；系统提示词、定向对话附加规则与快捷提示词可在后台配置。API Key 使用 AES-256-GCM 加密存储，只回显尾 4 位。
 - **MCP**：`POST /mcp`（Streamable HTTP）与 `promptmanager mcp`（stdio）共用工具注册表；管理后台「MCP 接入」展示端点、客户端配置与实时工具清单，支持只读 / 读写令牌权限隔离。
 - **管理后台**：概览、AI 助手、AI 会话管理（日期筛选、批量删除、保留天数与消息上限）、模型配置、MCP 接入、API 令牌、数据导入导出与 GitHub 私有仓库同步、系统信息。
@@ -137,7 +137,7 @@ npm run build:web      # Vite 构建并同步到 internal/webdist/files
 npm run build:server   # 生成 dist/promptmanager
 ```
 
-- 容器构建：`Dockerfile`（本地构建镜像标签 `promptmanager:2.5.2`）；systemd / 反向代理等部署模板见 [`deploy/`](deploy/README.md)
+- 容器构建：`Dockerfile`（本地构建镜像标签 `promptmanager:2.6.0`）；systemd / 反向代理等部署模板见 [`deploy/`](deploy/README.md)
 - 开发约定与架构说明：[`AGENTS.md`](AGENTS.md)
 - 版本、tag 与发版流程：[`VERSIONING.md`](VERSIONING.md)；变更记录：[`CHANGELOG.md`](CHANGELOG.md)
 

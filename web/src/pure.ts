@@ -206,6 +206,97 @@ export function classifyDiffLines(diff: string): DiffLine[] {
   });
 }
 
+export type SideBySideDiffCellKind = 'add' | 'del' | 'ctx';
+
+export interface SideBySideDiffCell {
+  kind: SideBySideDiffCellKind;
+  lineNo: number;
+  text: string;
+}
+
+export type SideBySideDiffRow =
+  | { kind: 'hunk'; text: string }
+  | { kind: 'row'; left: SideBySideDiffCell | null; right: SideBySideDiffCell | null };
+
+/**
+ * unified diff 文本 → 左右并排的逐行结构。
+ *
+ * - 同一变更块里的 `-` / `+` 按顺序配成左右两列；多出的一侧补空单元格；
+ * - 上下文行同时出现在左右两列，保留旧/新行号；
+ * - 忽略 `---` / `+++` 文件头与 `\ No newline...` 标记，保留 `@@` 作为分块标题。
+ */
+export function buildSideBySideDiff(diff: string): SideBySideDiffRow[] {
+  const rows: SideBySideDiffRow[] = [];
+  const lines = diff.split('\n');
+  if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+
+  let oldNo = 0;
+  let newNo = 0;
+  let pendingDels: Array<{ lineNo: number; text: string }> = [];
+  let pendingAdds: Array<{ lineNo: number; text: string }> = [];
+
+  const flush = (): void => {
+    const count = Math.max(pendingDels.length, pendingAdds.length);
+    for (let i = 0; i < count; i += 1) {
+      const del = pendingDels[i];
+      const add = pendingAdds[i];
+      rows.push({
+        kind: 'row',
+        left: del === undefined ? null : { kind: 'del', lineNo: del.lineNo, text: del.text },
+        right: add === undefined ? null : { kind: 'add', lineNo: add.lineNo, text: add.text },
+      });
+    }
+    pendingDels = [];
+    pendingAdds = [];
+  };
+
+  for (const raw of lines) {
+    if (
+      raw.startsWith('--- ') ||
+      raw.startsWith('+++ ') ||
+      raw.startsWith('Index: ') ||
+      raw.startsWith('=== ') ||
+      raw.startsWith('diff ')
+    ) {
+      continue;
+    }
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
+    if (hunk !== null) {
+      flush();
+      oldNo = Number(hunk[1]);
+      newNo = Number(hunk[2]);
+      rows.push({ kind: 'hunk', text: raw });
+      continue;
+    }
+    if (raw.startsWith('\\')) continue;
+    if (raw.startsWith('+')) {
+      pendingAdds.push({ lineNo: newNo, text: raw.slice(1) });
+      newNo += 1;
+      continue;
+    }
+    if (raw.startsWith('-')) {
+      pendingDels.push({ lineNo: oldNo, text: raw.slice(1) });
+      oldNo += 1;
+      continue;
+    }
+    if (raw.startsWith(' ')) {
+      flush();
+      const text = raw.slice(1);
+      rows.push({
+        kind: 'row',
+        left: { kind: 'ctx', lineNo: oldNo, text },
+        right: { kind: 'ctx', lineNo: newNo, text },
+      });
+      oldNo += 1;
+      newNo += 1;
+      continue;
+    }
+    // 空字符串（diff 末尾换行产生的空行）或无法识别的元信息行直接跳过。
+  }
+  flush();
+  return rows;
+}
+
 /** ISO 8601 UTC → 本地可读时间（纯展示，不做日期运算；`Intl` 由运行时提供）。 */
 export function formatDateTime(iso: string | null): string {
   if (iso === null || iso === '') return '—';

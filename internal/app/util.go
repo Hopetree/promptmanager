@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const Version = "2.5.2"
+const Version = "2.6.0"
 
 // Config is the runtime configuration (environment variable table preserved from the Node build).
 type Config struct {
