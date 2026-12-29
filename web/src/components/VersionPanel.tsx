@@ -48,7 +48,7 @@ export default function VersionPanel({ promptId, refreshKey, onRollbackDone, onU
   const [versions, setVersions] = useState<VersionSummary[]>([]);
   const [loading, setLoading] = useState(false);
   // 默认落在「对比版本」：打编辑器和详情时最想先看到的就是 diff（表格/详情一键可达）
-  const [view, setView] = useState<VersionView>('table');
+  const [view, setView] = useState<VersionView>('compare');
   const [from, setFrom] = useState<number | null>(null);
   const [to, setTo] = useState<number | null>(null);
   const [diff, setDiff] = useState('');
