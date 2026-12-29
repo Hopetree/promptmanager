@@ -33,6 +33,10 @@ interface VersionPanelProps {
   /** 回滚会生成新版本 → 通知外层刷新列表与编辑器内容 */
   onRollbackDone: () => void;
   onUnauthorized: () => void;
+  /** 外层请求直接打开 diff 对比弹窗（例如详情页右上角版本按钮） */
+  openDiffRequested?: boolean;
+  /** 请求已处理（调用方把 openDiffRequested 复位，避免重复触发） */
+  onOpenDiffHandled?: () => void;
 }
 
 type VersionView = 'table' | 'compare' | 'detail';
@@ -42,13 +46,20 @@ type VersionView = 'table' | 'compare' | 'detail';
  * 保留原有能力：版本列表、两版本 unified diff、回滚（生成新版本；FR-86 起最多保留最近 10 个版本）。
  * 视图切换用 antd `Segmented`（不是 `Tabs`——AC-31 ⑥ 要求编辑器面 `.ant-tabs-tab` = 0）。
  */
-export default function VersionPanel({ promptId, refreshKey, onRollbackDone, onUnauthorized }: VersionPanelProps) {
+export default function VersionPanel({
+  promptId,
+  refreshKey,
+  onRollbackDone,
+  onUnauthorized,
+  openDiffRequested = false,
+  onOpenDiffHandled,
+}: VersionPanelProps) {
   const { message } = AntdApp.useApp();
   const { token } = theme.useToken();
   const [versions, setVersions] = useState<VersionSummary[]>([]);
   const [loading, setLoading] = useState(false);
-  // 默认落在「对比版本」：打编辑器和详情时最想先看到的就是 diff（表格/详情一键可达）
-  const [view, setView] = useState<VersionView>('compare');
+  // 默认展示版本列表；差异可通过对比标签页或标题栏版本按钮直接打开弹窗查看
+  const [view, setView] = useState<VersionView>('table');
   const [from, setFrom] = useState<number | null>(null);
   const [to, setTo] = useState<number | null>(null);
   const [diff, setDiff] = useState('');
@@ -123,6 +134,26 @@ export default function VersionPanel({ promptId, refreshKey, onRollbackDone, onU
   }, []);
 
   const modalRows = useMemo(() => (diffModal === null ? [] : buildSideBySideDiff(diffModal.diff)), [diffModal]);
+
+  useEffect(() => {
+    if (!openDiffRequested) return;
+    if (loading) return;
+    if (validPromptId === null || versions.length === 0) {
+      onOpenDiffHandled?.();
+      return;
+    }
+    const newest = versions[versions.length - 1]?.version_no;
+    if (newest === undefined) {
+      onOpenDiffHandled?.();
+      return;
+    }
+    const previous = versions[Math.max(0, versions.length - 2)]?.version_no ?? newest;
+    onOpenDiffHandled?.();
+    setFrom(previous);
+    setTo(newest);
+    setDetailNo(newest);
+    void loadModalDiff(previous, newest);
+  }, [loadModalDiff, onOpenDiffHandled, openDiffRequested, loading, validPromptId, versions]);
 
   useEffect(() => {
     // 切换提示词 / 刷新时作废旧 diff 请求，避免旧响应回写新面板。

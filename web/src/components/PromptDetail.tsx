@@ -11,7 +11,7 @@ import {
   RobotOutlined,
 } from '@ant-design/icons';
 import { App as AntdApp, Button, Drawer, Flex, Modal, Popconfirm, Segmented, Select, Tag, Tooltip, TreeSelect, Typography, theme } from 'antd';
-import { Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { buildFolderTree, extractVariablesLocal, formatDateTime, hasVariables } from '../pure';
 import type { Folder, Prompt, Tag as PromptTag } from '../types';
@@ -85,7 +85,7 @@ export function PromptDetailPanel({
   const { message } = AntdApp.useApp();
   const [sourceMode, setSourceMode] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
-  const versionsRef = useRef<HTMLDivElement | null>(null);
+  const [openDiffRequested, setOpenDiffRequested] = useState(false);
 
   // 全屏预览时锁住页面滚动，并支持 Esc 退出；退出/卸载时恢复
   useEffect(() => {
@@ -181,15 +181,15 @@ export function PromptDetailPanel({
           </Typography.Title>
           <div className="pm-detail-extra-actions">
             <FavoriteStar prompt={prompt} testid={`pm-fav-detail-${String(prompt.id)}`} onToggle={onToggleFavorite} />
-            <Tooltip title="版本历史">
+            <Tooltip title="版本对比">
               <Button
                 type="text"
                 size="small"
                 className="pm-detail-icon-btn"
                 icon={<HistoryOutlined />}
-                aria-label="版本历史"
+                aria-label="版本对比"
                 data-testid="pm-detail-version-jump"
-                onClick={() => versionsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                onClick={() => setOpenDiffRequested(true)}
               />
             </Tooltip>
           </div>
@@ -328,7 +328,7 @@ export function PromptDetailPanel({
         </div>
       </div>
 
-      <div ref={versionsRef} className="pm-detail-versions">
+      <div className="pm-detail-versions">
         <div className="pm-versions-head">
           <h4>版本历史</h4>
           <span>保留最近 10 个版本</span>
@@ -339,6 +339,8 @@ export function PromptDetailPanel({
             refreshKey={prompt.version_no}
             onRollbackDone={() => onReload(prompt)}
             onUnauthorized={onUnauthorized}
+            openDiffRequested={openDiffRequested}
+            onOpenDiffHandled={() => setOpenDiffRequested(false)}
           />
         </Suspense>
       </div>
